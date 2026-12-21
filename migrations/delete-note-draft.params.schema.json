@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "draftId"
+  ],
+  "properties": {
+    "draftId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "description": "Exact draftId returned by list-note-drafts for the currently logged-in Xiaohongshu account."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "video",
+        "image",
+        "article",
+        "audio"
+      ],
+      "description": "Optional draft kind returned by list-note-drafts; use it to disambiguate the exact draftId across browser-local stores."
+    },
+    "dryRun": {
+      "type": "boolean",
+      "default": true,
+      "description": "Defaults to true. Dry-run verifies the exact record and creator-center delete control without clicking or deleting; dryRun:false permanently deletes one browser-local draft and requires explicit owner approval plus --confirm-write."
+    }
+  },
+  "additionalProperties": false
+}

@@ -7,17 +7,19 @@ description: Use when discovering, inspecting, saving, replacing, versioning, or
 
 Use `xhscli` as the only interface to stored browser workflows. Do not invent workflow paths, edit files under `$DSH_HOME/browser-workflows`, or invoke `browser-code-tool` directly for a saved workflow.
 
-The current Harness store contains seven distinct Xiaohongshu workflows, each at version 1. Discover the live inventory with `xhscli list` rather than assuming a workflow or version exists:
+The current Harness store contains nine distinct Xiaohongshu workflows, each at version 1. Discover the live inventory with `xhscli list` rather than assuming a workflow or version exists:
 
 - **`check-session`** checks readiness, login or verification state, and an optional expected profile id. Expected states such as `login_required`, `verification_required`, and `account_mismatch` are structured success results, not crashes.
 - **`search-keyword-posts-comments`** discovers and selects posts by keyword, returning complete uncapped media, metrics, comments, optional replies, and explicit limits.
 - **`get-post-detail`** reopens exactly one known post from its required `postId` and `searchKeyword`, verifies the selected post id, and returns the same rich post schema as search without substituting another post.
 - **`get-account-profile`** reads one logged-in or public profile and its recent visible notes, with profile stats, note metadata, and explicit note limits.
+- **`list-note-drafts`** lists every browser-local draft for the current Xiaohongshu account across video, image, article, and audio stores. It supports optional `kind` (`all`, `video`, `image`, `article`, `audio`), `limit.drafts` (default and cap `1000`), and `offset`, returning complete title/content/tags, inventory counts, pagination metadata, and uncapped media for every returned draft.
+- **`delete-note-draft`** permanently deletes one exact browser-local draft by required `draftId` and optional `kind`. `dryRun` defaults to `true` and verifies the record, draft-box item, and delete control without clicking; `dryRun:false` requires explicit approval plus `--confirm-write` and confirms the irreversible Xiaohongshu prompt once. Do not use it for publishing or editing notes, or retry after `DRAFT_DELETE_FAILED` or `DRAFT_DELETE_REAPPEARED` without inspecting open creator tabs first.
 - **`save-note-draft`** saves one new unpublished image note in the creator center's browser-local draft box from required `title`, complete `content`, optional `tags`, and 1-18 absolute local JPG/JPEG/PNG/WebP `media` paths. `dryRun` defaults to `true`; `dryRun:false` never publishes and requires explicit approval plus `--confirm-write`. Do not use it for publication, edits, video, long-form articles, or comments.
 - **`publish-note`** immediately publishes one new image note from the same required note payload. `dryRun` defaults to `true`; `dryRun:false` has a public side effect and requires explicit approval plus `--confirm-write`. Do not use it for draft-only saves, edits, video, long-form content, or comments.
 - **`reply-to-comment`** replies once to one exact top-level comment or nested reply id from `get-post-detail`, using required `postId`, `searchKeyword`, `commentId`, and `replyText`. `dryRun` defaults to `true` and verifies the target without clicking or typing; `dryRun:false` has a public side effect and requires explicit approval plus `--confirm-write`. Do not use it for top-level comments, likes, discovery, or approximate targets.
 
-Choose the existing workflow matching the capability. Do not add aliases or duplicate a saved workflow under another name. The first four workflows declare `risk: "read"`; the last three declare `risk: "write"`.
+Choose the existing workflow matching the capability. Do not add aliases or duplicate a saved workflow under another name. The first five workflows declare `risk: "read"`; the last four declare `risk: "write"`.
 
 ## Output Contract
 
@@ -80,6 +82,14 @@ xhscli run get-post-detail --version 1 \
   --params '{"postId":"<returned id>","searchKeyword":"周末去哪玩","limit":{"comments":2,"replies":2}}' \
   --timeout-ms 180000
 
+xhscli run list-note-drafts --version 1 \
+  --params '{"kind":"image","limit":{"drafts":10}}' \
+  --timeout-ms 180000
+
+xhscli run delete-note-draft --version 1 \
+  --params '{"draftId":"<exact returned draft id>","kind":"image","dryRun":true}' \
+  --timeout-ms 180000
+
 xhscli run save-note-draft --version 1 \
   --params '{"title":"周末记录","content":"完整正文","tags":["周末去哪玩"],"media":["/absolute/image.png"],"dryRun":true}' \
   --timeout-ms 180000
@@ -101,7 +111,7 @@ Use `get-account-profile` without `profileUrl` to read the logged-in account, or
 
 For a `risk: "write"` workflow, `xhscli run` returns exit `8` and non-retryable `APPROVAL_REQUIRED` before executor invocation whenever `params.dryRun !== true` and `--confirm-write` is absent. Read `error.details.workflow`, `error.details.params`, and `error.details.target`, show the exact workflow/version/parameters/target/contents to the owner, and rerun with `--confirm-write` only after explicit owner approval for that exact action. Never add `--confirm-write` proactively or reuse approval for a changed parameter or target.
 
-`dryRun:true` may run without approval because all three write workflows validate locally and inspect the real page without typing, uploading, replying, saving, or publishing. `--confirm-write` does not replace workflow validation or post-action verification. For `save-note-draft`, Xiaohongshu stores image drafts in the current browser profile's IndexedDB, not on the server; return data has `draft.url: null` and states that limitation. For `reply-to-comment`, use the exact `commentId` returned by `get-post-detail`; when the target is missing, rerun `get-post-detail --version 1` with the same `postId` and `searchKeyword` before requesting fresh approval.
+`dryRun:true` may run without approval because all four write workflows validate locally and inspect the exact real target without deleting, uploading, replying, saving, or publishing. `--confirm-write` does not replace workflow validation or post-action verification. For `delete-note-draft`, use the exact `draftId` and optional `kind` returned by `list-note-drafts`; `dryRun:false` is permanent for the current browser profile and returns success only after IndexedDB and the draft-box UI remain absent for five seconds. `DRAFT_DELETE_REAPPEARED` means another open creator editor is likely auto-saving the draft, so close conflicting tabs and obtain fresh approval rather than retrying blindly. For `save-note-draft`, Xiaohongshu stores image drafts in the current browser profile's IndexedDB, not on the server; return data has `draft.url: null` and states that limitation. For `reply-to-comment`, use the exact `commentId` returned by `get-post-detail`; when the target is missing, rerun `get-post-detail --version 1` with the same `postId` and `searchKeyword` before requesting fresh approval.
 
 When browser runtime configuration is needed, put global flags before the command:
 
@@ -128,10 +138,12 @@ For `WORKFLOW_EXECUTION_FAILED`, branch on `error.details.executorError.code` an
 - `POST_NOT_FOUND`: rerun `search-keyword-posts-comments` for a fresh post id and keyword; never substitute another post.
 - `ACCOUNT_NOT_FOUND`: verify the Xiaohongshu profile URL or id before retrying `get-account-profile`.
 - `INVALID_PROFILE_URL`: pass only a Xiaohongshu profile URL or profile id, or omit `profileUrl` for the logged-in account.
+- `DRAFT_STORAGE_UNAVAILABLE`: the ego lite browser context does not expose IndexedDB enumeration; repair the browser runtime before retrying draft workflows.
+- `DRAFT_READ_FAILED`: inspect the bounded error message and ego lite storage state before rerunning `list-note-drafts`.
 - `PAGE_CHANGED`: the Xiaohongshu layout or selectors changed; repair the saved workflow before retrying.
 - `UNAVAILABLE`: Xiaohongshu could not be reached or resolved; check ego lite connectivity and retry.
 
-The write workflows additionally emit `CREATOR_ACCESS_REQUIRED`, `MEDIA_REQUIRED`, `INVALID_MEDIA_PATH`, `DRAFT_SAVE_FAILED`, `PUBLISH_FAILED`, `COMMENT_NOT_FOUND`, and `REPLY_FAILED` in `error.details.executorError.code`. Correct the local file or page state named in the concise message. Never retry a failed or unverified write automatically when the response says it may have executed; inspect the account/thread first and obtain fresh owner approval before another attempt.
+The write workflows additionally emit `CREATOR_ACCESS_REQUIRED`, `DRAFT_NOT_FOUND`, `DRAFT_TARGET_AMBIGUOUS`, `DRAFT_DELETE_UNAVAILABLE`, `DRAFT_DELETE_FAILED`, `DRAFT_DELETE_REAPPEARED`, `MEDIA_REQUIRED`, `INVALID_MEDIA_PATH`, `DRAFT_SAVE_FAILED`, `PUBLISH_FAILED`, `COMMENT_NOT_FOUND`, and `REPLY_FAILED` in `error.details.executorError.code`. Correct the local file or page state named in the concise message. Never retry a failed or unverified write automatically when the response says it may have executed; inspect the account/thread first and obtain fresh owner approval before another attempt.
 
 ## Save And Replace
 

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "all",
+        "video",
+        "image",
+        "article",
+        "audio"
+      ],
+      "default": "all",
+      "description": "Optional browser-local draft kind filter; omit it or pass all to list every draft kind."
+    },
+    "limit": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {
+        "drafts": 1000
+      },
+      "properties": {
+        "drafts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 1000,
+          "description": "Maximum drafts to return after newest-first sorting; values are floored and capped at 1000. The default returns the complete current browser-local inventory. Media inside each returned draft is complete and never capped."
+        }
+      },
+      "description": "Optional explicit draft list limit. Media inside each returned draft is always complete and is never capped by this field."
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000,
+      "default": 0,
+      "description": "Zero-based draft offset after kind filtering and newest-first sorting; values are floored and capped at 100000."
+    }
+  },
+  "additionalProperties": false
+}

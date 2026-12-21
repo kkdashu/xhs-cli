@@ -68,6 +68,7 @@ test('--confirm-write gates non-dry-run write workflows before executor invocati
   for (const [name, risk] of [
     ['read-workflow', 'read'],
     ['save-note-draft', 'write'],
+    ['delete-note-draft', 'write'],
   ]) {
     const saved = await runCli([
       'save', name,
@@ -113,6 +114,38 @@ test('--confirm-write gates non-dry-run write workflows before executor invocati
   assert.equal(explicitNo.code, 8)
   assert.equal(parseJson(explicitNo).error.code, 'APPROVAL_REQUIRED')
   assert.equal(await exists(sentinel), false)
+
+  const deleteNoConfirm = await runCli([
+    'run', 'delete-note-draft',
+    '--store-root', storeRoot,
+    '--browser-code-tool', executorPath,
+    '--params', '{"draftId":"draft-123","kind":"image","dryRun":false}',
+  ], env)
+  assert.equal(deleteNoConfirm.code, 8)
+  const deniedDelete = parseJson(deleteNoConfirm)
+  assert.equal(deniedDelete.ok, false)
+  assert.equal(deniedDelete.error.code, 'APPROVAL_REQUIRED')
+  assert.deepEqual(deniedDelete.error.details.target, {
+    site: 'xiaohongshu',
+    surface: 'xiaohongshu_creator_center_draft_box',
+    draftId: 'draft-123',
+    kind: 'image',
+    url: 'https://creator.xiaohongshu.com/publish/publish?source=official&from=tab_switch&target=image',
+  })
+  assert.equal(deniedDelete.error.details.params.draftId, 'draft-123')
+  assert.equal(deniedDelete.error.details.params.dryRun, false)
+  assert.equal(await exists(sentinel), false)
+
+  const deleteDryRun = await runCli([
+    'run', 'delete-note-draft',
+    '--store-root', storeRoot,
+    '--browser-code-tool', executorPath,
+    '--params', '{"draftId":"draft-123","kind":"image","dryRun":true}',
+  ], env)
+  assert.equal(deleteDryRun.code, 0, deleteDryRun.stdout)
+  assert.equal(parseJson(deleteDryRun).data.result.params.dryRun, true)
+  assert.equal(await exists(sentinel), true)
+  await rm(sentinel, { force: true })
 
   const dryRun = await runCli([
     'run', 'save-note-draft',

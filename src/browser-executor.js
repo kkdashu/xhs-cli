@@ -297,6 +297,17 @@ function writeTarget(resolved, params) {
       url: postId ? `https://www.xiaohongshu.com/explore/${encodeURIComponent(postId)}` : null,
     }
   }
+  if (resolved.name === 'delete-note-draft') {
+    const draftId = isPlainObject(params) && typeof params.draftId === 'string' ? params.draftId.trim() : null
+    const kind = isPlainObject(params) && typeof params.kind === 'string' ? params.kind.trim() : null
+    return {
+      site,
+      surface: 'xiaohongshu_creator_center_draft_box',
+      draftId: draftId || null,
+      kind: kind || null,
+      url: 'https://creator.xiaohongshu.com/publish/publish?source=official&from=tab_switch&target=image',
+    }
+  }
   return { site, surface: 'xiaohongshu_write_action' }
 }
 

@@ -9,6 +9,8 @@ const expectedWorkflowRisks = {
   'check-session': 'read',
   'get-account-profile': 'read',
   'get-post-detail': 'read',
+  'list-note-drafts': 'read',
+  'delete-note-draft': 'write',
   'publish-note': 'write',
   'reply-to-comment': 'write',
   'save-note-draft': 'write',
@@ -30,7 +32,7 @@ function workflowVersionPaths(name) {
   }
 }
 
-test('the real store contains exactly seven unique v1 read and write workflows', async t => {
+test('the real store contains exactly nine unique v1 read and write workflows', async t => {
   let workflowEntries
   try {
     workflowEntries = await readdir(workflowsDirectory, { withFileTypes: true })
@@ -73,6 +75,8 @@ test('the real store contains exactly seven unique v1 read and write workflows',
   assert.match(manifests['check-session'].description, /session|login|verification|readiness/i)
   assert.match(manifests['get-post-detail'].description, /one|post|detail|reopen/i)
   assert.match(manifests['get-account-profile'].description, /profile|recent notes|account/i)
+  assert.match(manifests['list-note-drafts'].description, /list|draft|media|limit/i)
+  assert.match(manifests['delete-note-draft'].description, /delete|draftId|dryRun|confirm-write/i)
   assert.match(manifests[searchWorkflowName].description, /search|keyword/i)
   assert.match(manifests['save-note-draft'].description, /draft|never publishes|dryRun/i)
   assert.match(manifests['publish-note'].description, /immediately publish|dryRun|do not use/i)
@@ -82,6 +86,8 @@ test('the real store contains exactly seven unique v1 read and write workflows',
     'check-session': 'check-session.params.schema.json',
     'get-account-profile': 'get-account-profile.params.schema.json',
     'get-post-detail': 'get-post-detail.params.schema.json',
+    'list-note-drafts': 'list-note-drafts.params.schema.json',
+    'delete-note-draft': 'delete-note-draft.params.schema.json',
     'publish-note': 'publish-note.params.schema.json',
     'reply-to-comment': 'reply-to-comment.params.schema.json',
     'save-note-draft': 'save-note-draft.params.schema.json',
@@ -127,6 +133,122 @@ test('the real store contains exactly seven unique v1 read and write workflows',
   assert.match(sources[searchWorkflowName], /masterUrl/)
   assert.match(sources[searchWorkflowName], /posterUrl/)
   assert.match(sources[searchWorkflowName], /mediaComplete:/)
+})
+
+test('draft inventory and deletion workflows are complete, exact, and agent-safe', async t => {
+  const listPaths = workflowVersionPaths('list-note-drafts')
+  const deletePaths = workflowVersionPaths('delete-note-draft')
+  let listSource
+  let deleteSource
+  try {
+    [listSource, deleteSource] = await Promise.all([
+      readFile(listPaths.workflowPath, 'utf8'),
+      readFile(deletePaths.workflowPath, 'utf8'),
+    ])
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      t.skip('real Harness workflow store is unavailable')
+      return
+    }
+    throw error
+  }
+  const [listWorkflow, deleteWorkflow] = await Promise.all([
+    import(`${pathToFileURL(listPaths.workflowPath).href}?draft-contract=${Date.now()}`),
+    import(`${pathToFileURL(deletePaths.workflowPath).href}?draft-contract=${Date.now()}`),
+  ])
+
+  assert.deepEqual(listWorkflow.normalizeListDraftParams({}), {
+    kind: 'all',
+    limit: { drafts: 1000 },
+    offset: 0,
+  })
+  assert.deepEqual(listWorkflow.normalizeListDraftParams({
+    kind: 'image',
+    limit: { drafts: 2.9 },
+    offset: 3.8,
+  }), {
+    kind: 'image',
+    limit: { drafts: 2 },
+    offset: 3,
+  })
+  assert.deepEqual(listWorkflow.normalizeListDraftParams({
+    kind: 'article',
+    limit: { drafts: 5000 },
+    offset: 500000,
+  }), {
+    kind: 'article',
+    limit: { drafts: 1000 },
+    offset: 100000,
+  })
+  assert.throws(
+    () => listWorkflow.normalizeListDraftParams({ kind: 'comments' }),
+    error => error?.code === 'INVALID_PARAMS',
+  )
+  assert.throws(
+    () => listWorkflow.normalizeListDraftParams({ limit: { drafts: 0 } }),
+    error => error?.code === 'INVALID_PARAMS',
+  )
+  assert.throws(
+    () => listWorkflow.normalizeListDraftParams({ extra: true }),
+    error => error?.code === 'INVALID_PARAMS',
+  )
+
+  assert.deepEqual(deleteWorkflow.normalizeDeleteDraftParams({
+    draftId: ' draft-123 ',
+    kind: 'image',
+  }), {
+    draftId: 'draft-123',
+    kind: 'image',
+    dryRun: true,
+  })
+  assert.deepEqual(deleteWorkflow.normalizeDeleteDraftParams({
+    draftId: 'draft-123',
+    dryRun: false,
+  }), {
+    draftId: 'draft-123',
+    dryRun: false,
+  })
+  assert.throws(
+    () => deleteWorkflow.normalizeDeleteDraftParams({}),
+    error => error?.code === 'INVALID_PARAMS',
+  )
+  assert.throws(
+    () => deleteWorkflow.normalizeDeleteDraftParams({ draftId: '../draft' }),
+    error => error?.code === 'INVALID_PARAMS',
+  )
+  assert.throws(
+    () => deleteWorkflow.normalizeDeleteDraftParams({ draftId: 'draft-1', kind: 'all' }),
+    error => error?.code === 'INVALID_PARAMS',
+  )
+  assert.throws(
+    () => deleteWorkflow.normalizeDeleteDraftParams({ draftId: 'draft-1', dryRun: 'false' }),
+    error => error?.code === 'INVALID_PARAMS',
+  )
+
+  assert.match(listSource, /definitions|databases|database/i)
+  assert.match(listSource, /new-article-drafts/)
+  assert.match(listSource, /image-draft/)
+  assert.match(listSource, /video-draft/)
+  assert.match(listSource, /article-draft/)
+  assert.match(listSource, /audio-draft/)
+  assert.match(listSource, /DRAFT_READ_FAILED/)
+  assert.match(listSource, /DRAFT_STORAGE_UNAVAILABLE/)
+  assert.match(listSource, /media\.images|images/)
+  assert.doesNotMatch(listSource, /slice\s*\([^)]*media/i)
+
+  assert.match(deleteSource, /dryRun: params\.dryRun !== false/)
+  assert.match(deleteSource, /DRAFT_NOT_FOUND/)
+  assert.match(deleteSource, /DRAFT_TARGET_AMBIGUOUS/)
+  assert.match(deleteSource, /DRAFT_DELETE_UNAVAILABLE/)
+  assert.match(deleteSource, /DRAFT_DELETE_FAILED/)
+  assert.match(deleteSource, /DRAFT_DELETE_REAPPEARED/)
+  assert.match(deleteSource, /draft-delete-popconfirm-btn-footer-confirm/)
+  assert.match(deleteSource, /草稿删除后不可找回/)
+  assert.match(deleteSource, /recordAbsent: true/)
+  assert.match(deleteSource, /uiItemAbsent: true/)
+  assert.match(deleteSource, /remainedAbsentForMs/)
+  assert.doesNotMatch(deleteSource, /dispatchEvent\(new CustomEvent\('publish'/)
+  assert.doesNotMatch(deleteSource, /save-note-draft/)
 })
 
 test('new workflow modules validate and normalize parameters deterministically', async t => {

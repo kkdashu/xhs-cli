@@ -6,6 +6,8 @@ const schemaUrl = new URL('../migrations/xhs-weekend-script.params.schema.json',
 const checkSessionSchemaUrl = new URL('../migrations/check-session.params.schema.json', import.meta.url)
 const postDetailSchemaUrl = new URL('../migrations/get-post-detail.params.schema.json', import.meta.url)
 const accountProfileSchemaUrl = new URL('../migrations/get-account-profile.params.schema.json', import.meta.url)
+const listDraftSchemaUrl = new URL('../migrations/list-note-drafts.params.schema.json', import.meta.url)
+const deleteDraftSchemaUrl = new URL('../migrations/delete-note-draft.params.schema.json', import.meta.url)
 const saveDraftSchemaUrl = new URL('../migrations/save-note-draft.params.schema.json', import.meta.url)
 const publishNoteSchemaUrl = new URL('../migrations/publish-note.params.schema.json', import.meta.url)
 const replySchemaUrl = new URL('../migrations/reply-to-comment.params.schema.json', import.meta.url)
@@ -16,6 +18,8 @@ const workflowNames = [
   'search-keyword-posts-comments',
   'get-post-detail',
   'get-account-profile',
+  'list-note-drafts',
+  'delete-note-draft',
   'save-note-draft',
   'publish-note',
   'reply-to-comment',
@@ -44,6 +48,32 @@ test('search workflow params schema documents normalized limits and caps', async
   }
   assert.equal(Object.hasOwn(schema.properties, 'commentLimit'), false)
   assert.equal(schema.properties.expandReplies.default, true)
+})
+
+test('draft list and delete workflows document complete inventory and exact approval targets', async () => {
+  const listDraft = JSON.parse(await readFile(listDraftSchemaUrl, 'utf8'))
+  const deleteDraft = JSON.parse(await readFile(deleteDraftSchemaUrl, 'utf8'))
+
+  for (const schema of [listDraft, deleteDraft]) {
+    assert.equal(schema.additionalProperties, false)
+  }
+  assert.equal(listDraft.properties.kind.default, 'all')
+  assert.deepEqual(listDraft.properties.kind.enum, ['all', 'video', 'image', 'article', 'audio'])
+  assert.deepEqual(listDraft.properties.limit.default, { drafts: 1000 })
+  assert.equal(listDraft.properties.limit.additionalProperties, false)
+  assert.equal(listDraft.properties.limit.properties.drafts.minimum, 1)
+  assert.equal(listDraft.properties.limit.properties.drafts.maximum, 1000)
+  assert.equal(listDraft.properties.offset.minimum, 0)
+  assert.equal(listDraft.properties.offset.maximum, 100000)
+  assert.match(listDraft.properties.limit.properties.drafts.description, /Media.*complete|never capped/i)
+
+  assert.deepEqual(deleteDraft.required, ['draftId'])
+  assert.equal(deleteDraft.properties.draftId.minLength, 1)
+  assert.equal(deleteDraft.properties.draftId.maxLength, 256)
+  assert.deepEqual(deleteDraft.properties.kind.enum, ['video', 'image', 'article', 'audio'])
+  assert.equal(deleteDraft.properties.dryRun.default, true)
+  assert.match(deleteDraft.properties.dryRun.description, /explicit owner approval/)
+  assert.match(deleteDraft.properties.dryRun.description, /--confirm-write/)
 })
 
 test('new read workflows document required inputs, defaults, and caps', async () => {
@@ -110,7 +140,7 @@ test('write workflows require complete note content or exact reply targets and d
   assert.equal(reply.additionalProperties, false)
 })
 
-test('README and DSH skill document all seven workflows, write approval, JSON output, and errors', async () => {
+test('README and DSH skill document all nine workflows, write approval, JSON output, and errors', async () => {
   const readme = await readFile(readmeUrl, 'utf8')
   const skill = await readFile(skillUrl, 'utf8')
 
