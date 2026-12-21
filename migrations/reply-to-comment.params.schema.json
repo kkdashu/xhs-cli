@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "postId",
+    "searchKeyword",
+    "commentId",
+    "replyText"
+  ],
+  "properties": {
+    "postId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Exact Xiaohongshu post id whose search result must be reopened and verified."
+    },
+    "searchKeyword": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "Search keyword whose results contain the exact target post."
+    },
+    "commentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Exact top-level comment or nested reply DOM id returned by get-post-detail; author names and titles are not identifiers."
+    },
+    "replyText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "Required exact text to submit once as the reply."
+    },
+    "dryRun": {
+      "type": "boolean",
+      "default": true,
+      "description": "Defaults to true. Dry-run reopens and verifies the exact post/comment and checks that the reply entry point is available without clicking the reply control or entering text; dryRun:false submits one reply and requires --confirm-write plus explicit owner approval."
+    }
+  },
+  "additionalProperties": false
+}

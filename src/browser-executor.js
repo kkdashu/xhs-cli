@@ -6,6 +6,7 @@ import {
   XhscliError,
   boundedLogs,
   errorMessage,
+  sanitizeErrorDetails,
   textPreview,
   truncateText,
 } from './errors.js'
@@ -263,6 +264,71 @@ function workflowSummary(resolved) {
   }
 }
 
+function gateParams(options) {
+  if (Object.hasOwn(options, 'parsedParams')) return options.parsedParams
+  if (isPlainObject(options.params)) return options.params
+  if (typeof options.params === 'string') {
+    try {
+      return JSON.parse(options.params)
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+function writeTarget(resolved, params) {
+  const site = resolved.site
+  if (resolved.name === 'save-note-draft' || resolved.name === 'publish-note') {
+    return {
+      site,
+      surface: 'xiaohongshu_creator_center_image_note',
+      url: 'https://creator.xiaohongshu.com/publish/publish?source=official&from=tab_switch&target=image',
+    }
+  }
+  if (resolved.name === 'reply-to-comment') {
+    const postId = isPlainObject(params) && typeof params.postId === 'string' ? params.postId.trim() : null
+    const commentId = isPlainObject(params) && typeof params.commentId === 'string' ? params.commentId.trim() : null
+    return {
+      site,
+      surface: 'xiaohongshu_comment_thread',
+      postId: postId || null,
+      commentId: commentId || null,
+      url: postId ? `https://www.xiaohongshu.com/explore/${encodeURIComponent(postId)}` : null,
+    }
+  }
+  return { site, surface: 'xiaohongshu_write_action' }
+}
+
+function assertWriteApproval(resolved, options) {
+  if (resolved.manifest.risk !== 'write') return
+  const params = gateParams(options)
+  if (isPlainObject(params) && params.dryRun === true) return
+  if (options.confirmWrite === true) return
+
+  const safeParams = sanitizeErrorDetails(params === undefined ? {} : params)
+  throw new XhscliError(
+    'APPROVAL_REQUIRED',
+    `Write workflow "${resolved.name}"@${resolved.version} requires --confirm-write for a non-dry-run execution`,
+    {
+      details: {
+        reason: 'write_confirmation_required',
+        workflow: {
+          site: resolved.site,
+          name: resolved.name,
+          version: resolved.version,
+          risk: resolved.manifest.risk,
+          sourceSha256: resolved.manifest.sourceSha256,
+        },
+        target: writeTarget(resolved, params),
+        params: safeParams,
+        requiredFlag: '--confirm-write',
+        dryRunRequested: false,
+      },
+    },
+  )
+}
+
 function executionFailureDetails(resolved, execution, processResult) {
   const bounded = boundedLogs(execution.logs)
   return {
@@ -279,6 +345,7 @@ function executionFailureDetails(resolved, execution, processResult) {
 
 export async function executeWorkflow(options) {
   const resolved = await options.manager.show(options.name, { version: options.version })
+  assertWriteApproval(resolved, options)
   const args = buildBrowserExecutorArgs({
     sourcePath: resolved.path,
     params: options.params,

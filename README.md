@@ -2,7 +2,7 @@
 
 `xhscli` is an agent-first workflow manager and CLI for versioned Xiaohongshu browser automations owned by DeepSeek Harness. The CLI has one operating mode: every command except `help`, `--help`, and `--version` emits exactly one canonical JSON document on stdout, for both success and failure.
 
-The real Harness store contains four distinct read-only Xiaohongshu workflows, each at version 1. Run `xhscli list` to discover the live inventory instead of assuming a name or version exists:
+The real Harness store contains seven distinct Xiaohongshu workflows, each at version 1: four read-only discovery workflows and three explicitly approved write workflows. Run `xhscli list` to discover the live inventory instead of assuming a name or version exists:
 
 | Workflow | Use it for | Boundary |
 |---|---|---|
@@ -10,8 +10,11 @@ The real Harness store contains four distinct read-only Xiaohongshu workflows, e
 | `search-keyword-posts-comments` | Discover and select unique posts by keyword, including complete uncapped media, metrics, comments, replies, and explicit limits. | Keyword discovery and multi-post selection. |
 | `get-post-detail` | Reopen exactly one known post from its search context and verify the selected post id. | One known post; it does not search many posts or accept a different post as a fallback. |
 | `get-account-profile` | Read one logged-in or public Xiaohongshu profile and its recent visible notes. | One profile and recent notes; it does not perform keyword discovery. |
+| `save-note-draft` | Validate a complete image-note payload and save one unpublished draft in the creator center's browser-local draft box. | Never publishes; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Not for immediate publication, edits, video, long-form articles, or comments. |
+| `publish-note` | Validate and immediately publish one new image note from the logged-in creator center. | Public side effect; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Not for draft-only saves, edits, video/long-form content, or comments. |
+| `reply-to-comment` | Reopen an exact post, verify one exact top-level comment or nested reply id, and reply with the supplied text. | Public side effect; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Not for top-level comments, likes, discovery, or approximate targets. |
 
-Use the existing workflow that matches the capability instead of adding an alias or duplicating an existing workflow under another name. All four declare `risk: "read"`.
+Use the existing workflow that matches the capability instead of adding an alias or duplicating an existing workflow under another name. The four read workflows declare `risk: "read"`; the three write workflows declare `risk: "write"`.
 
 Each saved version is one executable JavaScript ES module with the `browser-code-tool` shape:
 
@@ -132,6 +135,7 @@ Every error object contains stable `code`, concise `message`, `stage`, boolean `
 | `5` | `STORE_IO_ERROR`, `LOCK_TIMEOUT` |
 | `6` | `EXECUTOR_NOT_FOUND`, `EXECUTOR_SPAWN_FAILED`, `EXECUTOR_TIMEOUT`, `EXECUTOR_PROTOCOL_ERROR` |
 | `7` | `WORKFLOW_EXECUTION_FAILED` |
+| `8` | `APPROVAL_REQUIRED` |
 
 ### Error Codes
 
@@ -152,6 +156,7 @@ Every error object contains stable `code`, concise `message`, `stage`, boolean `
 | `EXECUTOR_TIMEOUT` | `true` | Increase `--timeout-ms` or reduce workflow scope, then retry. |
 | `EXECUTOR_PROTOCOL_ERROR` | `false` | Repair the executor to emit one valid JSON result object; inspect bounded previews in `details`. |
 | `WORKFLOW_EXECUTION_FAILED` | executor-defined, default `false` | Inspect `details.executorError`, result, bounded logs, and screenshot context, then retry or repair with `replace`. |
+| `APPROVAL_REQUIRED` | `false` | Show the exact workflow, version, parameters, and target in `details` to the owner; rerun with `--confirm-write` only after explicit approval, or use `dryRun:true`. |
 
 ## Commands
 
@@ -166,7 +171,8 @@ xhscli replace <name> --version N --file script.mjs \
   [--description text] [--risk read|write] \
   [--tag <tag>]... [--params-schema file]
 xhscli run <name> [--version N] \
-  [--params '<json>' | --params-file file] [--timeout-ms N]
+  [--params '<json>' | --params-file file] [--timeout-ms N] \
+  [--confirm-write]
 xhscli help
 xhscli --help
 xhscli --version
@@ -251,6 +257,34 @@ Workflow business failures set `error.details.executorError.code` and a clear `e
 
 `get-account-profile` accepts no `profileUrl` to resolve the logged-in account, or a Xiaohongshu profile URL/profile id to read one account. It returns visible profile fields, complete displayed stats as strings or `null`, recent notes with covers and metrics, and `noteCounts` containing `limit`, `returned`, `displayed`, `total`, and `truncated` where the page exposes counts.
 
+### Write Workflows And Explicit Approval
+
+The three `risk: "write"` workflows default to `dryRun: true` inside their parameter contracts. A dry-run validates parameters and local files, opens the real Xiaohongshu surface only as needed, and checks required controls/readiness without typing, selecting or uploading media, clicking a reply entry point, saving, or publishing.
+
+The CLI adds a separate authorization gate before executor launch. After resolving and validating the stored workflow, a `risk: "write"` execution returns exit `8` and non-retryable `APPROVAL_REQUIRED` when `params.dryRun !== true` and `--confirm-write` is absent. `error.details` contains the exact workflow, version, source hash, sanitized parameters, target, and required flag so an agent can show the complete action to the owner. Nothing from the browser executor runs on this path. A read workflow is unaffected, and `save`/`replace` retain their existing behavior.
+
+Never pass `--confirm-write` on the agent's own initiative. It is permitted only after the owner explicitly approves the exact workflow, version, parameters, target, content, and side effect. `--confirm-write` authorizes execution; it does not bypass parameter checks, readiness checks, or post-action verification. Explicit `dryRun:true` may run without `--confirm-write`:
+
+```sh
+xhscli run save-note-draft --version 1 \
+  --params '{"title":"周末记录","content":"完整正文","tags":["周末去哪玩"],"media":["/absolute/image.png"],"dryRun":true}' \
+  --timeout-ms 180000
+
+xhscli run publish-note --version 1 \
+  --params '{"title":"周末记录","content":"完整正文","tags":["周末去哪玩"],"media":["/absolute/image.png"],"dryRun":true}' \
+  --timeout-ms 180000
+
+xhscli run reply-to-comment --version 1 \
+  --params '{"postId":"<exact post id>","searchKeyword":"<matching keyword>","commentId":"comment-<exact id>","replyText":"<exact reply>","dryRun":true}' \
+  --timeout-ms 180000
+```
+
+- `save-note-draft` requires `title` (1-20 characters), complete `content` (1-1000 characters), optional unique `tags` (up to 10, 30 characters each, without `#`), and 1-18 absolute local JPG/JPEG/PNG/WebP `media` paths (nonzero, at most 32 MiB each). Real execution uploads media to the editor, fills the exact form, requests the creator center's `暂存离开` action, and verifies a matching IndexedDB record in `draft-database-v1/image-draft` before returning `status: "draft_saved"`. Xiaohongshu stores these image drafts in the current browser profile, up to 100 drafts, not on the server; `draft.url` is `null`.
+- `publish-note` accepts the same payload shape and validates local media before navigating. Real execution fills the editor, requests the creator center's `发布` action once, refuses to auto-confirm any additional platform prompt, then verifies a new matching note title/id in the creator note manager before returning `status: "published"` with post id/url and verification fields. It never invokes `save-note-draft` and is not a draft-only workflow.
+- `reply-to-comment` requires exact `postId`, `searchKeyword`, `commentId` from `get-post-detail`, and `replyText` (at most 1000 characters). It reopens the exact post from search, verifies the exact top-level comment or nested reply DOM id, and confirms the reply control exists in dry-run without clicking it. Real execution opens that exact inline editor, fills `replyText`, submits once, and waits for the new reply node or an authoritative success state before returning `status: "replied"`. Missing post/comment ids return `COMMENT_NOT_FOUND` with a hint to rerun `get-post-detail --version 1`.
+
+Write workflows emit actionable business codes in `error.details.executorError.code`, including `AUTH_REQUIRED`, `CAPTCHA_REQUIRED`, `CREATOR_ACCESS_REQUIRED`, `MEDIA_REQUIRED`, `INVALID_MEDIA_PATH`, `PAGE_CHANGED`, `DRAFT_SAVE_FAILED`, `PUBLISH_FAILED`, `COMMENT_NOT_FOUND`, and `REPLY_FAILED`. They never return success for a login wall, captcha, missing selector, rejected upload, or unverified side effect.
+
 With a local JavaScript executor checkout:
 
 ```sh
@@ -271,7 +305,7 @@ Agents should:
 
 1. Discover with `xhscli list` and inspect `data.workflows`.
 2. Inspect risk, parameter schema, version, and source with `xhscli show <name> [--version N]`.
-3. Run with `xhscli run <name> [--version N] [--params <json> | --params-file <file>] [--timeout-ms <ms>]`.
+3. Run with `xhscli run <name> [--version N] [--params <json> | --params-file <file>] [--timeout-ms <ms>]`. Use `dryRun:true` for write preflight. Add `--confirm-write` only with explicit owner approval for the exact action, target, contents, and side effect.
 4. On failure, branch on `error.code`, `error.retryable`, `error.hint`, and `error.details` instead of parsing prose.
 5. Never edit the Harness store directly or invoke `browser-code-tool` for a saved workflow.
 
@@ -279,7 +313,7 @@ Never place credentials in workflow source, parameters, metadata, logs, or error
 
 ## Migration And Current Baseline
 
-The Harness store is intentionally kept to these four distinct read-only workflows at version 1: `check-session`, `search-keyword-posts-comments`, `get-post-detail`, and `get-account-profile`. Import or publish them with `xhscli save` using one complete ES module per workflow:
+The Harness store is intentionally kept to these seven distinct workflows at version 1: the four read workflows `check-session`, `search-keyword-posts-comments`, `get-post-detail`, and `get-account-profile`; and the three write workflows `save-note-draft`, `publish-note`, and `reply-to-comment`. Import or publish them with `xhscli save` using one complete ES module per workflow:
 
 ```sh
 xhscli save check-session \
@@ -309,6 +343,27 @@ xhscli save get-account-profile \
   --risk read \
   --tag xiaohongshu --tag profile --tag account --tag notes \
   --params-schema migrations/get-account-profile.params.schema.json
+
+xhscli save save-note-draft \
+  --file /tmp/xhs-save-note-draft.mjs \
+  --description "Save one new unpublished image note in the Xiaohongshu creator center's browser-local draft box from required title, complete content, optional tags, and absolute local media; dryRun defaults true, dryRun:false never publishes, and this is not for immediate publishing, edits, video, long-form articles, or comments" \
+  --risk write \
+  --tag xiaohongshu --tag note --tag draft --tag media \
+  --params-schema migrations/save-note-draft.params.schema.json
+
+xhscli save publish-note \
+  --file /tmp/xhs-publish-note.mjs \
+  --description "Immediately publish one new image note in the Xiaohongshu creator center from required title, complete content, optional tags, and absolute local media; dryRun defaults true, dryRun:false is a public write requiring --confirm-write and owner approval, and this is not for draft save, edits, video, long-form content, or comments" \
+  --risk write \
+  --tag xiaohongshu --tag note --tag publish --tag media \
+  --params-schema migrations/publish-note.params.schema.json
+
+xhscli save reply-to-comment \
+  --file /tmp/xhs-reply-to-comment.mjs \
+  --description "Reply once to one exact Xiaohongshu top-level comment or nested reply identified by postId, searchKeyword, exact commentId, and required replyText; dryRun defaults true and verifies the target without clicking or typing, dryRun:false is a public write requiring --confirm-write and owner approval, and this is not for top-level comments, likes, discovery, or approximate targets" \
+  --risk write \
+  --tag xiaohongshu --tag comment --tag reply --tag write \
+  --params-schema migrations/reply-to-comment.params.schema.json
 ```
 
 The optional `keyword`, `expandReplies`, and `limit` parameters for search are documented by [the search params schema](migrations/xhs-weekend-script.params.schema.json). `limit` defaults to `{ "posts": 5, "comments": 10, "replies": 20 }` and caps at `{ "posts": 10, "comments": 30, "replies": 50 }`. `limit.media` is intentionally absent and rejected because media is never capped. `get-post-detail` requires `postId` and `searchKeyword`, defaults to `{ "comments": 10, "replies": 20 }`, and uses the same `comments: 30` and `replies: 50` caps. `get-account-profile` accepts an optional Xiaohongshu profile URL or id and defaults `limit.notes` to `10` with a cap of `30`. `check-session` accepts only optional `expectedProfileId`.
@@ -325,4 +380,4 @@ By default, the CLI stores data under `~/.dsh/browser-workflows/sites/xiaohongsh
 npm run check
 ```
 
-The suite uses Node's built-in test runner. It covers store isolation, append-only save, explicit in-place replace, atomic publication, cross-process locking, source syntax checks, manifest and hash integrity, JSON-only envelopes, all stable error categories and exit mappings, credential redaction, bounded executor failures, timeout handling, and the four-workflow real Harness store contract.
+The suite uses Node's built-in test runner. It covers store isolation, append-only save, explicit in-place replace, atomic publication, cross-process locking, source syntax checks, manifest and hash integrity, JSON-only envelopes, all stable error categories and exit mappings, credential redaction, bounded executor failures, timeout handling, `--confirm-write` pre-executor gating, and the seven-workflow real Harness store and schema contracts.

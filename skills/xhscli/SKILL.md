@@ -7,14 +7,17 @@ description: Use when discovering, inspecting, saving, replacing, versioning, or
 
 Use `xhscli` as the only interface to stored browser workflows. Do not invent workflow paths, edit files under `$DSH_HOME/browser-workflows`, or invoke `browser-code-tool` directly for a saved workflow.
 
-The current Harness store contains four distinct read-only Xiaohongshu workflows, each at version 1. Discover the live inventory with `xhscli list` rather than assuming a workflow or version exists:
+The current Harness store contains seven distinct Xiaohongshu workflows, each at version 1. Discover the live inventory with `xhscli list` rather than assuming a workflow or version exists:
 
 - **`check-session`** checks readiness, login or verification state, and an optional expected profile id. Expected states such as `login_required`, `verification_required`, and `account_mismatch` are structured success results, not crashes.
 - **`search-keyword-posts-comments`** discovers and selects posts by keyword, returning complete uncapped media, metrics, comments, optional replies, and explicit limits.
 - **`get-post-detail`** reopens exactly one known post from its required `postId` and `searchKeyword`, verifies the selected post id, and returns the same rich post schema as search without substituting another post.
 - **`get-account-profile`** reads one logged-in or public profile and its recent visible notes, with profile stats, note metadata, and explicit note limits.
+- **`save-note-draft`** saves one new unpublished image note in the creator center's browser-local draft box from required `title`, complete `content`, optional `tags`, and 1-18 absolute local JPG/JPEG/PNG/WebP `media` paths. `dryRun` defaults to `true`; `dryRun:false` never publishes and requires explicit approval plus `--confirm-write`. Do not use it for publication, edits, video, long-form articles, or comments.
+- **`publish-note`** immediately publishes one new image note from the same required note payload. `dryRun` defaults to `true`; `dryRun:false` has a public side effect and requires explicit approval plus `--confirm-write`. Do not use it for draft-only saves, edits, video, long-form content, or comments.
+- **`reply-to-comment`** replies once to one exact top-level comment or nested reply id from `get-post-detail`, using required `postId`, `searchKeyword`, `commentId`, and `replyText`. `dryRun` defaults to `true` and verifies the target without clicking or typing; `dryRun:false` has a public side effect and requires explicit approval plus `--confirm-write`. Do not use it for top-level comments, likes, discovery, or approximate targets.
 
-Choose the existing workflow matching the capability. Do not add aliases or duplicate a saved workflow under another name.
+Choose the existing workflow matching the capability. Do not add aliases or duplicate a saved workflow under another name. The first four workflows declare `risk: "read"`; the last three declare `risk: "write"`.
 
 ## Output Contract
 
@@ -76,11 +79,29 @@ xhscli run search-keyword-posts-comments --version 1 \
 xhscli run get-post-detail --version 1 \
   --params '{"postId":"<returned id>","searchKeyword":"周末去哪玩","limit":{"comments":2,"replies":2}}' \
   --timeout-ms 180000
+
+xhscli run save-note-draft --version 1 \
+  --params '{"title":"周末记录","content":"完整正文","tags":["周末去哪玩"],"media":["/absolute/image.png"],"dryRun":true}' \
+  --timeout-ms 180000
+
+xhscli run publish-note --version 1 \
+  --params '{"title":"周末记录","content":"完整正文","tags":["周末去哪玩"],"media":["/absolute/image.png"],"dryRun":true}' \
+  --timeout-ms 180000
+
+xhscli run reply-to-comment --version 1 \
+  --params '{"postId":"<exact post id>","searchKeyword":"<matching keyword>","commentId":"comment-<exact id>","replyText":"<exact reply>","dryRun":true}' \
+  --timeout-ms 180000
 ```
 
 On success, `data` includes resolved workflow `name`, `version`, `sourceSha256`, `path`, executor `result`, `logs`, and `screenshot` when provided. Exit code `0` means both the executor and the CLI reported success.
 
 Use `get-account-profile` without `profileUrl` to read the logged-in account, or pass one Xiaohongshu `https://www.xiaohongshu.com/user/profile/<id>` URL or profile id. Never use keyword search to duplicate this single-profile read. Use `get-post-detail` only after obtaining a current `postId` and its matching `searchKeyword`; do not pass an unrelated fallback post id.
+
+## Write Authorization
+
+For a `risk: "write"` workflow, `xhscli run` returns exit `8` and non-retryable `APPROVAL_REQUIRED` before executor invocation whenever `params.dryRun !== true` and `--confirm-write` is absent. Read `error.details.workflow`, `error.details.params`, and `error.details.target`, show the exact workflow/version/parameters/target/contents to the owner, and rerun with `--confirm-write` only after explicit owner approval for that exact action. Never add `--confirm-write` proactively or reuse approval for a changed parameter or target.
+
+`dryRun:true` may run without approval because all three write workflows validate locally and inspect the real page without typing, uploading, replying, saving, or publishing. `--confirm-write` does not replace workflow validation or post-action verification. For `save-note-draft`, Xiaohongshu stores image drafts in the current browser profile's IndexedDB, not on the server; return data has `draft.url: null` and states that limitation. For `reply-to-comment`, use the exact `commentId` returned by `get-post-detail`; when the target is missing, rerun `get-post-detail --version 1` with the same `postId` and `searchKeyword` before requesting fresh approval.
 
 When browser runtime configuration is needed, put global flags before the command:
 
@@ -98,6 +119,7 @@ Use the stable error contract and deterministic exit codes:
 - Exit `5`: `STORE_IO_ERROR`, `LOCK_TIMEOUT`. For `STORE_IO_ERROR`, inspect `details.operation`, `details.path`, and `details.osCode`. `LOCK_TIMEOUT` is retryable; retry after the active writer finishes, or reduce concurrency.
 - Exit `6`: `EXECUTOR_NOT_FOUND`, `EXECUTOR_SPAWN_FAILED`, `EXECUTOR_TIMEOUT`, `EXECUTOR_PROTOCOL_ERROR`. Inspect `details.executor` without exposing secrets. `EXECUTOR_TIMEOUT` is retryable with a larger timeout or smaller workflow scope. Protocol errors describe invalid or missing executor JSON through bounded previews.
 - Exit `7`: `WORKFLOW_EXECUTION_FAILED`. Inspect `details.executorError`, `details.result`, bounded `details.logs`, `details.logsTruncated`, workflow identity, exit code, and optional screenshot context. Retry only when the failure is transient; otherwise repair the workflow source and use `replace` when explicitly authorized.
+- Exit `8`: `APPROVAL_REQUIRED`. Do not execute browser code. Show the exact workflow, version, sanitized params, and target in `details` to the owner, then rerun with `--confirm-write` only after explicit approval or use `dryRun:true`.
 
 For `WORKFLOW_EXECUTION_FAILED`, branch on `error.details.executorError.code` and read `error.details.executorError.message` directly. The read workflows emit actionable business codes:
 
@@ -108,6 +130,8 @@ For `WORKFLOW_EXECUTION_FAILED`, branch on `error.details.executorError.code` an
 - `INVALID_PROFILE_URL`: pass only a Xiaohongshu profile URL or profile id, or omit `profileUrl` for the logged-in account.
 - `PAGE_CHANGED`: the Xiaohongshu layout or selectors changed; repair the saved workflow before retrying.
 - `UNAVAILABLE`: Xiaohongshu could not be reached or resolved; check ego lite connectivity and retry.
+
+The write workflows additionally emit `CREATOR_ACCESS_REQUIRED`, `MEDIA_REQUIRED`, `INVALID_MEDIA_PATH`, `DRAFT_SAVE_FAILED`, `PUBLISH_FAILED`, `COMMENT_NOT_FOUND`, and `REPLY_FAILED` in `error.details.executorError.code`. Correct the local file or page state named in the concise message. Never retry a failed or unverified write automatically when the response says it may have executed; inspect the account/thread first and obtain fresh owner approval before another attempt.
 
 ## Save And Replace
 

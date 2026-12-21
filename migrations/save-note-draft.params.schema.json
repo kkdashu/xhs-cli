@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "title",
+    "content",
+    "media"
+  ],
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20,
+      "description": "Required Xiaohongshu image-note title, at most 20 characters."
+    },
+    "content": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "Required complete image-note body text, at most 1000 characters."
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 10,
+      "default": [],
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 30,
+        "pattern": "^[^#\\r\\n]+$"
+      },
+      "description": "Optional unique Xiaohongshu topics without a leading #; at most 10 topics of 30 characters each."
+    },
+    "media": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 18,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "pattern": "^(?:/|[A-Za-z]:[\\\\/])"
+      },
+      "description": "Required absolute local image paths in upload order: 1-18 JPG, JPEG, PNG, or WebP files, each nonzero and at most 32 MiB."
+    },
+    "dryRun": {
+      "type": "boolean",
+      "default": true,
+      "description": "Defaults to true. Dry-run validates inputs and creator-center readiness without selecting media, entering text, or saving a draft; dryRun:false saves one browser-local draft and never publishes."
+    }
+  },
+  "additionalProperties": false
+}

@@ -34,7 +34,7 @@ const COMMAND_OPTIONS = {
   show: ['version'],
   save: ['file', 'description', 'risk', 'tag', 'params-schema'],
   replace: ['version', 'file', 'description', 'risk', 'tag', 'params-schema'],
-  run: ['version', 'params', 'params-file', 'timeout-ms'],
+  run: ['version', 'params', 'params-file', 'timeout-ms', 'confirm-write'],
   help: [],
 }
 const OPTION_DEFINITIONS = {
@@ -53,6 +53,7 @@ const OPTION_DEFINITIONS = {
   params: { type: 'string' },
   'params-file': { type: 'string' },
   'timeout-ms': { type: 'string' },
+  'confirm-write': { type: 'boolean' },
 }
 const OPTIONS_WITH_VALUES = new Set([
   'store-root',
@@ -79,7 +80,7 @@ Usage:
   xhscli [global options] show <name> [--version N]
   xhscli [global options] save <name> --file <script.mjs> [options]
   xhscli [global options] replace <name> --version N --file <script.mjs> [options]
-  xhscli [global options] run <name> [--version N] [--params <json> | --params-file <file>] [--timeout-ms <ms>]
+  xhscli [global options] run <name> [--version N] [--params <json> | --params-file <file>] [--timeout-ms <ms>] [--confirm-write]
   xhscli --help
   xhscli --version
 
@@ -93,6 +94,12 @@ Replace:
   Updates --version N from one replacement ES module and preserves its number.
   Omitted metadata options preserve existing description, risk, tags, and schema.
   This is an explicit development-time escape hatch; save remains append-only.
+
+Run:
+  --confirm-write            Authorize a non-dry-run write workflow after exact
+                             owner approval; it does not bypass workflow validation.
+                             Never pass it without explicit owner approval for the
+                             exact workflow, version, parameters, target, and effect.
 
 Global options:
   --store-root <path>        Store root (default: $DSH_HOME/browser-workflows)
@@ -117,7 +124,8 @@ Output contract:
 
 Exit codes:
   0 success; 1 internal error; 2 usage/input; 3 not found; 4 source/manifest integrity;
-  5 store I/O or lock; 6 executor launch/timeout/protocol; 7 workflow execution failed.
+  5 store I/O or lock; 6 executor launch/timeout/protocol; 7 workflow execution failed;
+  8 write approval required (non-dry-run write workflow without --confirm-write).
 `
 
 function writeJsonDocument(value) {
@@ -243,8 +251,8 @@ async function readParamsInput(values) {
     })
   }
   if (values.params !== undefined) {
-    parseJsonText(values.params, '--params', { option: '--params' })
-    return { params: values.params }
+    const parsedParams = parseJsonText(values.params, '--params', { option: '--params' })
+    return { params: values.params, parsedParams }
   }
   if (values['params-file'] !== undefined) {
     const paramsPath = resolve(values['params-file'])
@@ -254,13 +262,13 @@ async function readParamsInput(values) {
       '--params-file',
       'INVALID_PARAMS',
     )
-    parseJsonText(paramsText, '--params-file', {
+    const parsedParams = parseJsonText(paramsText, '--params-file', {
       option: '--params-file',
       path: paramsPath,
     })
-    return { paramsFile: values['params-file'] }
+    return { paramsFile: values['params-file'], parsedParams }
   }
-  return {}
+  return { parsedParams: {} }
 }
 
 function parseCommand(argv) {
@@ -497,6 +505,7 @@ async function dispatch(parsed) {
       version,
       ...paramsInput,
       timeoutMs,
+      confirmWrite: values['confirm-write'] === true,
       browserCodeTool: config.browserCodeTool,
       egoBrowserPath: config.egoBrowserPath,
       profileId: config.profileId,

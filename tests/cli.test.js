@@ -228,6 +228,7 @@ test('CLI returns one success envelope for save, list, versions, show, and run',
     '--store-root', storeRoot,
     '--browser-code-tool', executorPath,
     '--params-file', paramsPath,
+    '--confirm-write',
   ])
   assert.equal(paramsFileResult.code, 0, paramsFileResult.stderr)
   const paramsFileExecuted = parseSuccess(paramsFileResult, 'run').data

@@ -5,12 +5,16 @@ import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { resolveRuntimeConfig } from '../src/config.js'
 
-const expectedWorkflowNames = [
-  'check-session',
-  'get-account-profile',
-  'get-post-detail',
-  'search-keyword-posts-comments',
-]
+const expectedWorkflowRisks = {
+  'check-session': 'read',
+  'get-account-profile': 'read',
+  'get-post-detail': 'read',
+  'publish-note': 'write',
+  'reply-to-comment': 'write',
+  'save-note-draft': 'write',
+  'search-keyword-posts-comments': 'read',
+}
+const expectedWorkflowNames = Object.keys(expectedWorkflowRisks).sort()
 const searchWorkflowName = 'search-keyword-posts-comments'
 const config = resolveRuntimeConfig({ cwd: resolve('.'), env: process.env })
 const workflowsDirectory = join(config.storeRoot, 'sites', config.site, 'workflows')
@@ -26,7 +30,7 @@ function workflowVersionPaths(name) {
   }
 }
 
-test('the real store contains exactly four distinct v1 read-only workflows', async t => {
+test('the real store contains exactly seven unique v1 read and write workflows', async t => {
   let workflowEntries
   try {
     workflowEntries = await readdir(workflowsDirectory, { withFileTypes: true })
@@ -55,7 +59,7 @@ test('the real store contains exactly four distinct v1 read-only workflows', asy
     const source = await readFile(paths.workflowPath, 'utf8')
     assert.equal(manifest.name, name)
     assert.equal(manifest.version, 1)
-    assert.equal(manifest.risk, 'read')
+    assert.equal(manifest.risk, expectedWorkflowRisks[name])
     assert.equal(typeof manifest.description, 'string')
     assert.ok(manifest.description.trim().length > 20, `${name} needs a clear description`)
     assert.ok(manifest.tags.includes('xiaohongshu'))
@@ -70,11 +74,17 @@ test('the real store contains exactly four distinct v1 read-only workflows', asy
   assert.match(manifests['get-post-detail'].description, /one|post|detail|reopen/i)
   assert.match(manifests['get-account-profile'].description, /profile|recent notes|account/i)
   assert.match(manifests[searchWorkflowName].description, /search|keyword/i)
+  assert.match(manifests['save-note-draft'].description, /draft|never publishes|dryRun/i)
+  assert.match(manifests['publish-note'].description, /immediately publish|dryRun|do not use/i)
+  assert.match(manifests['reply-to-comment'].description, /reply|commentId|dryRun|do not use/i)
 
   for (const [name, schemaFile] of Object.entries({
     'check-session': 'check-session.params.schema.json',
     'get-account-profile': 'get-account-profile.params.schema.json',
     'get-post-detail': 'get-post-detail.params.schema.json',
+    'publish-note': 'publish-note.params.schema.json',
+    'reply-to-comment': 'reply-to-comment.params.schema.json',
+    'save-note-draft': 'save-note-draft.params.schema.json',
     [searchWorkflowName]: 'xhs-weekend-script.params.schema.json',
   })) {
     const fileSchema = JSON.parse(await readFile(resolve('migrations', schemaFile), 'utf8'))
@@ -174,4 +184,74 @@ test('new workflow modules validate and normalize parameters deterministically',
   assert.match(accountSource, /ACCOUNT_NOT_FOUND/)
   assert.match(accountSource, /CAPTCHA_REQUIRED/)
   assert.match(accountSource, /PAGE_CHANGED/)
+})
+
+test('write workflow modules are standalone, gated, and exact about their effects', async t => {
+  try {
+    await readFile(workflowVersionPaths('save-note-draft').workflowPath, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      t.skip('real Harness workflow store is unavailable')
+      return
+    }
+    throw error
+  }
+
+  const [savePaths, publishPaths, replyPaths] = [
+    workflowVersionPaths('save-note-draft'),
+    workflowVersionPaths('publish-note'),
+    workflowVersionPaths('reply-to-comment'),
+  ]
+  const [saveSource, publishSource, replySource] = await Promise.all([
+    readFile(savePaths.workflowPath, 'utf8'),
+    readFile(publishPaths.workflowPath, 'utf8'),
+    readFile(replyPaths.workflowPath, 'utf8'),
+  ])
+  const [saveWorkflow, publishWorkflow, replyWorkflow] = await Promise.all([
+    import(`${pathToFileURL(savePaths.workflowPath).href}?write-contract=${Date.now()}`),
+    import(`${pathToFileURL(publishPaths.workflowPath).href}?write-contract=${Date.now()}`),
+    import(`${pathToFileURL(replyPaths.workflowPath).href}?write-contract=${Date.now()}`),
+  ])
+
+  assert.equal(typeof saveWorkflow.default, 'function')
+  assert.equal(typeof publishWorkflow.default, 'function')
+  assert.equal(typeof replyWorkflow.default, 'function')
+  assert.throws(
+    () => saveWorkflow.normalizeNoteWriteParams({ title: 't', content: 'c', media: [] }),
+    error => error?.code === 'MEDIA_REQUIRED',
+  )
+  assert.throws(
+    () => publishWorkflow.normalizeNoteWriteParams({ title: 't', content: 'c', media: ['relative.png'] }),
+    error => error?.code === 'INVALID_MEDIA_PATH',
+  )
+  assert.throws(
+    () => publishWorkflow.normalizeNoteWriteParams({ title: 'x'.repeat(21), content: 'c', media: ['/tmp/a.png'] }),
+    error => error?.code === 'INVALID_PARAMS',
+  )
+  assert.deepEqual(replyWorkflow.normalizeReplyParams({
+    postId: ' post ',
+    searchKeyword: ' keyword ',
+    commentId: ' comment-id ',
+    replyText: ' reply ',
+  }), {
+    postId: 'post',
+    searchKeyword: 'keyword',
+    commentId: 'comment-id',
+    replyText: 'reply',
+    dryRun: true,
+  })
+
+  assert.match(saveSource, /dryRun: params\.dryRun !== false/)
+  assert.match(publishSource, /dryRun: params\.dryRun !== false/)
+  assert.match(replySource, /dryRun: params\.dryRun !== false/)
+  assert.match(saveSource, /DRAFT_SAVE_FAILED/)
+  assert.match(saveSource, /dispatchEvent\(new CustomEvent\('save'/)
+  assert.doesNotMatch(saveSource, /dispatchEvent\(new CustomEvent\('publish'/)
+  assert.match(publishSource, /PUBLISH_FAILED/)
+  assert.match(publishSource, /dispatchEvent\(new CustomEvent\('publish'/)
+  assert.doesNotMatch(publishSource, /dispatchEvent\(new CustomEvent\('save'/)
+  assert.doesNotMatch(publishSource, /save-note-draft/)
+  assert.match(replySource, /COMMENT_NOT_FOUND/)
+  assert.match(replySource, /REPLY_FAILED/)
+  assert.match(replySource, /get-post-detail --version 1/)
 })

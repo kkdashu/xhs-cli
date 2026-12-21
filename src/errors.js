@@ -14,6 +14,7 @@ export const REQUIRED_ERROR_CODES = Object.freeze([
   'EXECUTOR_TIMEOUT',
   'EXECUTOR_PROTOCOL_ERROR',
   'WORKFLOW_EXECUTION_FAILED',
+  'APPROVAL_REQUIRED',
 ])
 
 export const EXIT_CODES = Object.freeze({
@@ -33,6 +34,7 @@ export const EXIT_CODES = Object.freeze({
   EXECUTOR_TIMEOUT: 6,
   EXECUTOR_PROTOCOL_ERROR: 6,
   WORKFLOW_EXECUTION_FAILED: 7,
+  APPROVAL_REQUIRED: 8,
 })
 
 export const ERROR_DEFINITIONS = Object.freeze({
@@ -115,6 +117,11 @@ export const ERROR_DEFINITIONS = Object.freeze({
     stage: 'execute_workflow',
     retryable: false,
     hint: 'Inspect error.details.executorError, bounded logs, and screenshot context; retry if appropriate, or repair the workflow source and use `xhscli replace` for this version.',
+  }),
+  APPROVAL_REQUIRED: Object.freeze({
+    stage: 'authorize_write',
+    retryable: false,
+    hint: 'Show the exact workflow name, version, parameters, and target in error.details to the owner; rerun with --confirm-write only after explicit owner approval, or use params.dryRun:true for a read-only preflight.',
   }),
 })
 

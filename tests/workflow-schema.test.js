@@ -6,6 +6,9 @@ const schemaUrl = new URL('../migrations/xhs-weekend-script.params.schema.json',
 const checkSessionSchemaUrl = new URL('../migrations/check-session.params.schema.json', import.meta.url)
 const postDetailSchemaUrl = new URL('../migrations/get-post-detail.params.schema.json', import.meta.url)
 const accountProfileSchemaUrl = new URL('../migrations/get-account-profile.params.schema.json', import.meta.url)
+const saveDraftSchemaUrl = new URL('../migrations/save-note-draft.params.schema.json', import.meta.url)
+const publishNoteSchemaUrl = new URL('../migrations/publish-note.params.schema.json', import.meta.url)
+const replySchemaUrl = new URL('../migrations/reply-to-comment.params.schema.json', import.meta.url)
 const readmeUrl = new URL('../README.md', import.meta.url)
 const skillUrl = new URL('../skills/xhscli/SKILL.md', import.meta.url)
 const workflowNames = [
@@ -13,6 +16,9 @@ const workflowNames = [
   'search-keyword-posts-comments',
   'get-post-detail',
   'get-account-profile',
+  'save-note-draft',
+  'publish-note',
+  'reply-to-comment',
 ]
 
 test('search workflow params schema documents normalized limits and caps', async () => {
@@ -72,7 +78,39 @@ test('new read workflows document required inputs, defaults, and caps', async ()
   assert.equal(accountProfile.additionalProperties, true)
 })
 
-test('README and DSH skill document all four workflows, JSON output, and actionable errors', async () => {
+test('write workflows require complete note content or exact reply targets and default to dry-run', async () => {
+  const saveDraft = JSON.parse(await readFile(saveDraftSchemaUrl, 'utf8'))
+  const publishNote = JSON.parse(await readFile(publishNoteSchemaUrl, 'utf8'))
+  const reply = JSON.parse(await readFile(replySchemaUrl, 'utf8'))
+
+  for (const schema of [saveDraft, publishNote]) {
+    assert.deepEqual([...schema.required].sort(), ['content', 'media', 'title'])
+    assert.equal(schema.properties.title.minLength, 1)
+    assert.equal(schema.properties.title.maxLength, 20)
+    assert.equal(schema.properties.content.minLength, 1)
+    assert.equal(schema.properties.content.maxLength, 1000)
+    assert.equal(schema.properties.tags.maxItems, 10)
+    assert.equal(schema.properties.tags.uniqueItems, true)
+    assert.equal(schema.properties.tags.items.maxLength, 30)
+    assert.equal(schema.properties.media.minItems, 1)
+    assert.equal(schema.properties.media.maxItems, 18)
+    assert.match(schema.properties.media.items.pattern, /A-Za-z/)
+    assert.match(schema.properties.media.description, /32 MiB/)
+    assert.equal(schema.properties.dryRun.default, true)
+    assert.equal(schema.additionalProperties, false)
+  }
+
+  assert.deepEqual([...reply.required].sort(), ['commentId', 'postId', 'replyText', 'searchKeyword'])
+  assert.equal(reply.properties.postId.maxLength, 128)
+  assert.equal(reply.properties.searchKeyword.maxLength, 500)
+  assert.equal(reply.properties.commentId.maxLength, 256)
+  assert.match(reply.properties.commentId.description, /DOM id|returned by get-post-detail/)
+  assert.equal(reply.properties.replyText.maxLength, 1000)
+  assert.equal(reply.properties.dryRun.default, true)
+  assert.equal(reply.additionalProperties, false)
+})
+
+test('README and DSH skill document all seven workflows, write approval, JSON output, and errors', async () => {
   const readme = await readFile(readmeUrl, 'utf8')
   const skill = await readFile(skillUrl, 'utf8')
 
@@ -91,6 +129,9 @@ test('README and DSH skill document all four workflows, JSON output, and actiona
     assert.match(document, /PAGE_CHANGED/)
     assert.match(document, /JSON/)
     assert.match(document, /duplicate|alias/i)
+    assert.match(document, /--confirm-write/)
+    assert.match(document, /APPROVAL_REQUIRED/)
+    assert.match(document, /dryRun/)
   }
   assert.match(readme, /exactly one canonical JSON document|exactly one JSON document/)
   assert.match(skill, /exactly one JSON document/)
