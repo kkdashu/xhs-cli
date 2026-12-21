@@ -375,6 +375,10 @@ test('write workflow modules are standalone, gated, and exact about their effect
   assert.equal(typeof saveWorkflow.default, 'function')
   assert.equal(typeof publishWorkflow.default, 'function')
   assert.equal(typeof replyWorkflow.default, 'function')
+  assert.equal(
+    publishWorkflow.normalizeEditableText('\u00a0第一段\u200b  \r\n\r\n第二段\t'),
+    '第一段\n\n第二段',
+  )
   assert.throws(
     () => saveWorkflow.normalizeNoteWriteParams({ title: 't', content: 'c', media: [] }),
     error => error?.code === 'MEDIA_REQUIRED',
@@ -407,7 +411,13 @@ test('write workflow modules are standalone, gated, and exact about their effect
   assert.match(saveSource, /dispatchEvent\(new CustomEvent\('save'/)
   assert.doesNotMatch(saveSource, /dispatchEvent\(new CustomEvent\('publish'/)
   assert.match(publishSource, /PUBLISH_FAILED/)
+  assert.match(publishSource, /Array\.from\(editor\?\.children \|\| \[\]\)/)
+  assert.match(publishSource, /\.join\('\\n'\)/)
+  assert.match(publishSource, /moveEditorCaretToEnd\(page\)/)
+  assert.match(publishSource, /range\.collapse\(false\)/)
+  assert.match(publishSource, /previous\.textContent\.endsWith\('\\u00a0'\)/)
   assert.match(publishSource, /dispatchEvent\(new CustomEvent\('publish'/)
+  assert.doesNotMatch(publishSource, /String\(editor\?\.innerText/)
   assert.doesNotMatch(publishSource, /dispatchEvent\(new CustomEvent\('save'/)
   assert.doesNotMatch(publishSource, /save-note-draft/)
   assert.match(replySource, /COMMENT_NOT_FOUND/)
