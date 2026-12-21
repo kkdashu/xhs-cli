@@ -2,7 +2,16 @@
 
 `xhscli` is an agent-first workflow manager and CLI for versioned Xiaohongshu browser automations owned by DeepSeek Harness. The CLI has one operating mode: every command except `help`, `--help`, and `--version` emits exactly one canonical JSON document on stdout, for both success and failure.
 
-The real Harness store is kept to one workflow: `search-keyword-posts-comments@1`. It searches Xiaohongshu by keyword and returns selected posts with complete uncapped media, post metrics, comments, optional replies, and explicit limits for posts, comments, and replies.
+The real Harness store contains four distinct read-only Xiaohongshu workflows, each at version 1. Run `xhscli list` to discover the live inventory instead of assuming a name or version exists:
+
+| Workflow | Use it for | Boundary |
+|---|---|---|
+| `check-session` | Check Xiaohongshu session readiness, login or verification state, and an optional expected profile id. | Readiness only; does not perform login, verification, or account switching. |
+| `search-keyword-posts-comments` | Discover and select unique posts by keyword, including complete uncapped media, metrics, comments, replies, and explicit limits. | Keyword discovery and multi-post selection. |
+| `get-post-detail` | Reopen exactly one known post from its search context and verify the selected post id. | One known post; it does not search many posts or accept a different post as a fallback. |
+| `get-account-profile` | Read one logged-in or public Xiaohongshu profile and its recent visible notes. | One profile and recent notes; it does not perform keyword discovery. |
+
+Use the existing workflow that matches the capability instead of adding an alias or duplicating an existing workflow under another name. All four declare `risk: "read"`.
 
 Each saved version is one executable JavaScript ES module with the `browser-code-tool` shape:
 
@@ -169,8 +178,8 @@ There is no output-mode switch. JSON is the only format for operational commands
 
 ```sh
 xhscli list
-xhscli versions search-keyword-posts-comments
-xhscli show search-keyword-posts-comments --version 1
+xhscli versions get-account-profile
+xhscli show get-account-profile --version 1
 ```
 
 - `list.data` contains `{ storeRoot, workflows }`. Each workflow is its validated latest manifest plus stored `path`.
@@ -204,8 +213,17 @@ xhscli replace search-keyword-posts-comments \
 ### Run
 
 ```sh
+xhscli run check-session --params '{}'
+
+xhscli run get-account-profile \
+  --params '{"limit":{"notes":3}}'
+
 xhscli run search-keyword-posts-comments --version 1 \
   --params '{"keyword":"周末去哪玩"}' \
+  --timeout-ms 180000
+
+xhscli run get-post-detail --version 1 \
+  --params '{"postId":"<returned id>","searchKeyword":"周末去哪玩","limit":{"comments":2,"replies":2}}' \
   --timeout-ms 180000
 ```
 
@@ -226,6 +244,12 @@ xhscli run search-keyword-posts-comments --version 1 \
 `screenshot` is omitted when the executor does not provide it. The executor receives `--timeout-ms` when supplied. `xhscli` also enforces a parent-side hard timeout five seconds beyond that value to contain a hung executor.
 
 If the executor reports `ok: false`, exits unsuccessfully despite reporting success, or reports `RUN_TIMEOUT`, `xhscli` returns a structured error envelope. `WORKFLOW_EXECUTION_FAILED` details preserve the resolved workflow identity, exit code, signal, executor result, downstream error, bounded/redacted logs, `logsTruncated`, and optional screenshot context. `EXECUTOR_TIMEOUT` includes timeout settings and bounded stdout/stderr previews when the parent had to terminate the process.
+
+Workflow business failures set `error.details.executorError.code` and a clear `error.details.executorError.message` that an agent can branch on without parsing prose. The saved read workflows use `AUTH_REQUIRED`, `CAPTCHA_REQUIRED`, `POST_NOT_FOUND`, `ACCOUNT_NOT_FOUND`, `INVALID_PROFILE_URL`, `PAGE_CHANGED`, and `UNAVAILABLE` for actionable browser states. `check-session` returns expected login, verification, account-mismatch, and unavailable states as a successful structured result instead of treating them as crashes.
+
+`get-post-detail` requires both `postId` and `searchKeyword`. It finds that exact id in search results, opens it, verifies the selected id, and returns the same rich post schema as `search-keyword-posts-comments@1`, including complete uncapped media. When a result is stale or missing, the workflow fails with `POST_NOT_FOUND`; rerun `search-keyword-posts-comments` for a fresh id and keyword instead of substituting another post.
+
+`get-account-profile` accepts no `profileUrl` to resolve the logged-in account, or a Xiaohongshu profile URL/profile id to read one account. It returns visible profile fields, complete displayed stats as strings or `null`, recent notes with covers and metrics, and `noteCounts` containing `limit`, `returned`, `displayed`, `total`, and `truncated` where the page exposes counts.
 
 With a local JavaScript executor checkout:
 
@@ -255,18 +279,39 @@ Never place credentials in workflow source, parameters, metadata, logs, or error
 
 ## Migration And Current Baseline
 
-The Harness store is intentionally kept to one Xiaohongshu workflow: `search-keyword-posts-comments@1`. Import it with:
+The Harness store is intentionally kept to these four distinct read-only workflows at version 1: `check-session`, `search-keyword-posts-comments`, `get-post-detail`, and `get-account-profile`. Import or publish them with `xhscli save` using one complete ES module per workflow:
 
 ```sh
+xhscli save check-session \
+  --file /tmp/xhs-check-session.mjs \
+  --description "Check Xiaohongshu session readiness, login or verification state, and optional expected account profile id" \
+  --risk read \
+  --tag xiaohongshu --tag session --tag readiness --tag auth \
+  --params-schema migrations/check-session.params.schema.json
+
 xhscli save search-keyword-posts-comments \
   --file /tmp/xhs-weekend-script.mjs \
   --description "Search Xiaohongshu by keyword and extract up to five unique posts with rich content, complete uncapped media, metrics, comments, replies, and limits for posts, comments, and replies" \
   --risk read \
   --tag xiaohongshu --tag search --tag comments --tag keyword \
   --params-schema migrations/xhs-weekend-script.params.schema.json
+
+xhscli save get-post-detail \
+  --file /tmp/xhs-get-post-detail.mjs \
+  --description "Reopen exactly one known Xiaohongshu post from search results and return rich content, complete uncapped media, comments, and replies" \
+  --risk read \
+  --tag xiaohongshu --tag post --tag detail --tag comments --tag media \
+  --params-schema migrations/get-post-detail.params.schema.json
+
+xhscli save get-account-profile \
+  --file /tmp/xhs-get-account-profile.mjs \
+  --description "Read one Xiaohongshu profile and its recent notes with complete visible stats, metadata, and explicit note limits" \
+  --risk read \
+  --tag xiaohongshu --tag profile --tag account --tag notes \
+  --params-schema migrations/get-account-profile.params.schema.json
 ```
 
-The optional `keyword`, `expandReplies`, and `limit` parameters are documented by [the params schema](migrations/xhs-weekend-script.params.schema.json). `limit` defaults to `{ "posts": 5, "comments": 10, "replies": 20 }` and caps at `{ "posts": 10, "comments": 30, "replies": 50 }`. `limit.media` is intentionally absent and rejected because media is never capped.
+The optional `keyword`, `expandReplies`, and `limit` parameters for search are documented by [the search params schema](migrations/xhs-weekend-script.params.schema.json). `limit` defaults to `{ "posts": 5, "comments": 10, "replies": 20 }` and caps at `{ "posts": 10, "comments": 30, "replies": 50 }`. `limit.media` is intentionally absent and rejected because media is never capped. `get-post-detail` requires `postId` and `searchKeyword`, defaults to `{ "comments": 10, "replies": 20 }`, and uses the same `comments: 30` and `replies: 50` caps. `get-account-profile` accepts an optional Xiaohongshu profile URL or id and defaults `limit.notes` to `10` with a cap of `30`. `check-session` accepts only optional `expectedProfileId`.
 
 Posts, top-level comments, and replies are the only limited collections. Every selected post returns its complete media collection: `media.returned` equals `media.total`, `media.truncated` is `false`, and no `media.limit` field is emitted. Each media item includes an absolute URL, index, type (`image`, `video`, or `live-photo`), media ID, poster/thumbnail URLs when exposed, dimensions, duration when available, and live-photo status, using `null` for genuinely absent metadata. Reply expansion completeness is reported separately from reply limit truncation.
 
@@ -280,4 +325,4 @@ By default, the CLI stores data under `~/.dsh/browser-workflows/sites/xiaohongsh
 npm run check
 ```
 
-The suite uses Node's built-in test runner. It covers store isolation, append-only save, explicit in-place replace, atomic publication, cross-process locking, source syntax checks, manifest and hash integrity, JSON-only envelopes, all stable error categories and exit mappings, credential redaction, bounded executor failures, timeout handling, and the one-workflow real Harness store contract.
+The suite uses Node's built-in test runner. It covers store isolation, append-only save, explicit in-place replace, atomic publication, cross-process locking, source syntax checks, manifest and hash integrity, JSON-only envelopes, all stable error categories and exit mappings, credential redaction, bounded executor failures, timeout handling, and the four-workflow real Harness store contract.

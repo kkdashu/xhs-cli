@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "expectedProfileId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Optional Xiaohongshu account profile id that must match the currently logged-in account."
+    }
+  },
+  "additionalProperties": false
+}

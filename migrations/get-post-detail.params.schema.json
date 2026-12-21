@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "postId",
+    "searchKeyword"
+  ],
+  "properties": {
+    "postId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Exact Xiaohongshu post id to reopen from search results."
+    },
+    "searchKeyword": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "Search keyword whose results contain the target post so it can be reopened and verified."
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional expected title used to report whether the reopened post matches."
+    },
+    "limit": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {
+        "comments": 10,
+        "replies": 20
+      },
+      "properties": {
+        "comments": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 10,
+          "description": "Maximum number of top-level comments to return; values are floored and capped at 30."
+        },
+        "replies": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20,
+          "description": "Maximum number of replies to return per top-level comment; values are floored and capped at 50."
+        }
+      }
+    },
+    "expandReplies": {
+      "type": "boolean",
+      "default": true,
+      "description": "Expand visible reply controls before reading replies."
+    }
+  },
+  "additionalProperties": true
+}
