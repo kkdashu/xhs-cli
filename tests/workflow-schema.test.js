@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 const schemaUrl = new URL('../migrations/xhs-weekend-script.params.schema.json', import.meta.url)
+const readmeUrl = new URL('../README.md', import.meta.url)
+const skillUrl = new URL('../skills/xhscli/SKILL.md', import.meta.url)
 
 test('search workflow params schema documents normalized limits and caps', async () => {
   const schema = JSON.parse(await readFile(schemaUrl, 'utf8'))
@@ -27,4 +29,18 @@ test('search workflow params schema documents normalized limits and caps', async
   }
   assert.equal(Object.hasOwn(schema.properties, 'commentLimit'), false)
   assert.equal(schema.properties.expandReplies.default, true)
+})
+
+test('README and DSH skill document JSON-only output and only the supported workflow', async () => {
+  const readme = await readFile(readmeUrl, 'utf8')
+  const skill = await readFile(skillUrl, 'utf8')
+
+  for (const document of [readme, skill]) {
+    assert.match(document, /search-keyword-posts-comments/)
+    assert.doesNotMatch(document, /popular-first-level/)
+    assert.doesNotMatch(document, /--json\b/)
+    assert.match(document, /error\.retryable|error\.hint|error\.details/)
+  }
+  assert.match(readme, /exactly one canonical JSON document|exactly one JSON document/)
+  assert.match(skill, /exactly one JSON document/)
 })

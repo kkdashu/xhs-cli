@@ -7,14 +7,17 @@ import { resolveRuntimeConfig } from '../src/config.js'
 
 const workflowName = 'search-keyword-posts-comments'
 const config = resolveRuntimeConfig({ cwd: resolve('.'), env: process.env })
+const workflowsDirectory = join(config.storeRoot, 'sites', config.site, 'workflows')
 const workflowDirectory = join(config.storeRoot, 'sites', config.site, 'workflows', workflowName)
 const versionsDirectory = join(workflowDirectory, 'versions')
 const workflowPath = join(versionsDirectory, '1', 'workflow.mjs')
 const manifestPath = join(versionsDirectory, '1', 'manifest.json')
 
-test('stored v1 workflow rejects media limits and returns media without truncation', async t => {
+test('the real store contains only search-keyword-posts-comments@1 with complete media support', async t => {
+  let workflowEntries
   let source
   try {
+    workflowEntries = await readdir(workflowsDirectory, { withFileTypes: true })
     source = await readFile(workflowPath, 'utf8')
   } catch (error) {
     if (error?.code === 'ENOENT') {
@@ -24,6 +27,13 @@ test('stored v1 workflow rejects media limits and returns media without truncati
     throw error
   }
 
+  assert.deepEqual(
+    workflowEntries
+      .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
+      .map(entry => entry.name)
+      .sort(),
+    [workflowName],
+  )
   assert.deepEqual(await readdir(versionsDirectory), ['1'])
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
   const mediaLimit = manifest.paramsSchema?.properties?.limit

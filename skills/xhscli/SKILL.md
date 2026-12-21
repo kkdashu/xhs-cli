@@ -7,18 +7,91 @@ description: Use when discovering, inspecting, saving, replacing, versioning, or
 
 Use `xhscli` as the only interface to stored browser workflows. Do not invent workflow paths, edit files under `$DSH_HOME/browser-workflows`, or invoke `browser-code-tool` directly for a saved workflow.
 
-1. **Discover:** run `xhscli list --json`. Read each workflow's `name`, latest `version`, `description`, `risk`, and optional `paramsSchema`.
-2. **Show:** run `xhscli show <name> --json`, adding `--version N` when selecting a non-latest saved version. Inspect `risk`, `paramsSchema`, and `source` before execution. Do not silently run a workflow whose `risk` is incompatible with the task.
-3. **Run:** run `xhscli run <name> --json`. Pass `--params '<json>'` or `--params-file <file>` when the workflow accepts parameters, and pass `--version N` to pin a reviewed version. A successful response has `ok: true` with the workflow `result` and `logs`; failures preserve `error` and exit nonzero.
+The current Harness store contains one Xiaohongshu workflow: `search-keyword-posts-comments@1`. It supports keyword search and returns complete uncapped media, comments, replies, and explicit collection limits. Discover the live inventory rather than assuming a workflow or version exists.
 
-When browser runtime configuration is needed, put its global flags before the command, for example:
+## Output Contract
 
-```sh
-xhscli --browser-code-tool <path> --ego-browser <path> --profile-id <id> run <name> --json
+Every operational command emits exactly one JSON document on stdout for both success and failure. Do not expect tables, colors, prose, or a JSON mode flag. `help`, `--help`, and `--version` are the only non-JSON discovery outputs.
+
+Success:
+
+```json
+{
+  "ok": true,
+  "command": "list",
+  "site": "xiaohongshu",
+  "data": {},
+  "warnings": []
+}
 ```
 
-To publish a changed workflow, save one complete executable ES module with `xhscli save <name> --file <script.mjs> --description <text> --risk <read|write> --json`. Saving an existing name is append-only and creates the next version.
+Failure:
 
-`xhscli replace <name> --version N --file <script.mjs> [--description <text>] [--risk <read|write>] [--tag <tag>]... [--params-schema <file>] --json` is an explicit development-time escape hatch for a task that directly authorizes updating one existing version in place. It preserves the version number, validates the slug, version, existing manifest and source integrity, and new module syntax, and recomputes the source hash and byte count under the same lock and atomic-write path as save. Omitted metadata options preserve the existing manifest values. Do not use replace for normal workflow publication or to rewrite history silently; use save unless in-place iteration is explicitly requested.
+```json
+{
+  "ok": false,
+  "command": "run",
+  "site": "xiaohongshu",
+  "error": {
+    "code": "WORKFLOW_EXECUTION_FAILED",
+    "message": "Workflow execution failed",
+    "stage": "execute_workflow",
+    "retryable": false,
+    "hint": "Inspect error.details...",
+    "details": {}
+  }
+}
+```
 
-Never encode credentials in workflow source, parameters, metadata, or logs.
+Always branch on `ok`, `error.code`, `error.retryable`, `error.hint`, and `error.details`. Successful data is under `data`. The CLI writes no stack trace to stderr.
+
+## Discover And Inspect
+
+1. **List:** run `xhscli list`. Read `data.workflows` and each workflow's `name`, latest `version`, `description`, `risk`, and optional `paramsSchema`.
+2. **Versions:** run `xhscli versions <name>` when history matters. Inspect `data.versions`.
+3. **Show:** run `xhscli show <name>` or `xhscli show <name> --version N`. Inspect `data.manifest`, `data.sourceSha256`, `data.path`, `data.manifestPath`, `risk`, `paramsSchema`, and `source` before execution. Do not silently run a workflow whose `risk` is incompatible with the task.
+
+## Run
+
+Run `xhscli run <name>` and pin a reviewed version with `--version N`. Supply parameters with `--params '<json>'` or `--params-file <file>`, and set a budget with `--timeout-ms <ms>` when appropriate:
+
+```sh
+xhscli run search-keyword-posts-comments --version 1 \
+  --params '{"keyword":"周末去哪玩"}' \
+  --timeout-ms 180000
+```
+
+On success, `data` includes resolved workflow `name`, `version`, `sourceSha256`, `path`, executor `result`, `logs`, and `screenshot` when provided. Exit code `0` means both the executor and the CLI reported success.
+
+When browser runtime configuration is needed, put global flags before the command:
+
+```sh
+xhscli --browser-code-tool <path> --ego-browser <path> --profile-id <id> run <name>
+```
+
+## Handle Errors
+
+Use the stable error contract and deterministic exit codes:
+
+- Exit `2`: `USAGE_ERROR`, `INVALID_WORKFLOW_NAME`, `INVALID_PARAMS`. Correct the option, slug, JSON, schema, or file path in `details`.
+- Exit `3`: `WORKFLOW_NOT_FOUND`, `VERSION_NOT_FOUND`. Run `xhscli list` or `xhscli versions <name>` and use `details.availableWorkflows` or `details.availableVersions`.
+- Exit `4`: `INVALID_WORKFLOW_SOURCE`, `MANIFEST_INVALID`, `SOURCE_HASH_MISMATCH`. Fix source syntax or repair/restore the store from a trusted copy. Never execute a workflow with invalid manifest or source integrity.
+- Exit `5`: `STORE_IO_ERROR`, `LOCK_TIMEOUT`. For `STORE_IO_ERROR`, inspect `details.operation`, `details.path`, and `details.osCode`. `LOCK_TIMEOUT` is retryable; retry after the active writer finishes, or reduce concurrency.
+- Exit `6`: `EXECUTOR_NOT_FOUND`, `EXECUTOR_SPAWN_FAILED`, `EXECUTOR_TIMEOUT`, `EXECUTOR_PROTOCOL_ERROR`. Inspect `details.executor` without exposing secrets. `EXECUTOR_TIMEOUT` is retryable with a larger timeout or smaller workflow scope. Protocol errors describe invalid or missing executor JSON through bounded previews.
+- Exit `7`: `WORKFLOW_EXECUTION_FAILED`. Inspect `details.executorError`, `details.result`, bounded `details.logs`, `details.logsTruncated`, workflow identity, exit code, and optional screenshot context. Retry only when the failure is transient; otherwise repair the workflow source and use `replace` when explicitly authorized.
+
+## Save And Replace
+
+Publish a complete executable ES module with:
+
+```sh
+xhscli save <name> --file <script.mjs> \
+  --description <text> --risk <read|write> \
+  [--tag <tag>]... [--params-schema <file>]
+```
+
+`save` is append-only and creates the next version. `risk` defaults to `read`; tags are repeatable and deduplicated.
+
+`xhscli replace <name> --version N --file <script.mjs> [--description <text>] [--risk <read|write>] [--tag <tag>]... [--params-schema <file>]` is only an explicit development-time escape hatch for a task that authorizes in-place iteration. It preserves the version number, verifies existing manifest and source integrity, validates the replacement, recomputes source hash and bytes, and preserves omitted metadata fields. Do not use `replace` for normal publication or silent history rewrites.
+
+Never encode credentials in workflow source, parameters, metadata, logs, or error reports.

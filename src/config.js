@@ -38,7 +38,10 @@ export function resolveRuntimeConfig(options = {}) {
   const profileId = firstNonEmpty(options.profileId, env.EGO_PROFILE_ID)
 
   if (browserCodeTool === '') {
-    throw new XhscliError('INVALID_CONFIG', 'browser-code-tool command must not be empty')
+    throw new XhscliError('INVALID_PARAMS', 'browser-code-tool command must not be empty', {
+      stage: 'validate_input',
+      details: { field: 'browser-code-tool', reason: 'non_empty_required' },
+    })
   }
   return {
     dshHome,

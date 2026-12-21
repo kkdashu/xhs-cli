@@ -1,8 +1,10 @@
 # xhscli
 
-`xhscli` is a DeepSeek Harness workflow manager and command-line interface for site-aggregated browser automations. It currently targets the `xiaohongshu` site while keeping its storage and manager core generic over site slug.
+`xhscli` is an agent-first workflow manager and CLI for versioned Xiaohongshu browser automations owned by DeepSeek Harness. The CLI has one operating mode: every command except `help`, `--help`, and `--version` emits exactly one canonical JSON document on stdout, for both success and failure.
 
-The manager owns workflow definitions, metadata, versioned history, discovery, and replay. Normal publication is append-only, with an explicit development-time escape hatch for replacing one named version in place. Every version is one complete executable JavaScript ES module with the `browser-code-tool` shape:
+The real Harness store is kept to one workflow: `search-keyword-posts-comments@1`. It searches Xiaohongshu by keyword and returns selected posts with complete uncapped media, post metrics, comments, optional replies, and explicit limits for posts, comments, and replies.
+
+Each saved version is one executable JavaScript ES module with the `browser-code-tool` shape:
 
 ```js
 export default async function run({ task, page, params, log }) {
@@ -11,7 +13,7 @@ export default async function run({ task, page, params, log }) {
 }
 ```
 
-There is no step engine, node graph, workflow DSL, run database, or model call in `xhscli`. Browser execution remains owned by the separate execution-only `browser-code-tool` repository. `xhscli` loads one complete saved module and delegates that file to `browser-code-tool run`.
+There is no step engine, node graph, workflow DSL, run database, or model call in `xhscli`. Browser execution remains owned by `browser-code-tool`; `xhscli` validates the stored module and delegates its path to that executor.
 
 ## Install
 
@@ -39,7 +41,7 @@ The default store root is `$DSH_HOME/browser-workflows`, and `DSH_HOME` defaults
 
 Command-line options override environment variables. A `--browser-code-tool` or `BROWSER_CODE_TOOL_BIN` value ending in `.js`, `.mjs`, or `.cjs` is run with the current Node.js executable. Other values are launched as executables from `PATH` or by path.
 
-When an ego executable or profile is configured, `xhscli` passes the flags before the executor's `run` subcommand, as required:
+When an ego executable or profile is configured, `xhscli` passes the flags before the executor's `run` subcommand:
 
 ```text
 browser-code-tool --ego-browser <path> --profile-id <id> run <workflow.mjs> ...
@@ -62,131 +64,215 @@ $DSH_HOME/browser-workflows/
 ```
 
 - The site, workflow names, and stored names use `^[a-z0-9]+(?:-[a-z0-9]+)*$`.
-- Versions are positive contiguous integers. Saving an existing name publishes the next version and never overwrites an old one. `xhscli replace` is the only command that deliberately updates an existing version.
-- `metadata.json` stores the site, workflow name, ordered version list, latest version, and timestamps.
-- `manifest.json` records `schemaVersion`, `site`, `name`, `version`, `description`, `risk` (`read` or `write`), `tags`, optional `paramsSchema`, `sourceSha256`, `sourceBytes`, `createdAt`, and `updatedAt` for versions modified through `replace`.
-- `workflow.mjs` is the complete workflow source. Its exact bytes are SHA-256 checked against the manifest on every list, version, show, or run lookup.
+- Versions are positive contiguous integers. `save` is append-only and publishes the next version. `replace` is the explicit development-time command that updates one existing version in place.
+- `metadata.json` stores schema version, site, workflow name, ordered versions, latest version, and timestamps.
+- `manifest.json` records schema version, site, workflow name, version, description, `risk` (`read` or `write`), tags, optional `paramsSchema`, `sourceSha256`, `sourceBytes`, and timestamps.
+- `workflow.mjs` is the exact saved source. Its byte count and SHA-256 digest are verified on every list, version, show, or run lookup.
 
-Saves and replacements are serialized with the same cross-process directory lock. Version files are written durably into a staging directory, swapped into place, and then published by an atomic metadata-file replacement. A source is syntax-checked as an ES module before publication. Missing versions, invalid sources, and missing, mismatched, or corrupt manifests or source hashes are rejected instead of silently repaired.
+Saves and replacements are serialized with a cross-process directory lock. New version content is written durably to a staging directory, swapped into place, and published with an atomic metadata update. Sources are syntax-checked as ES modules before publication. Missing workflows or versions, invalid source, malformed manifests, and source integrity failures are rejected instead of silently repaired.
 
-This store contains no credentials, run history, params, or execution logs.
+The store contains no credentials, run history, parameters, or execution logs.
+
+## JSON Contract
+
+Every operational command writes exactly one JSON object to stdout and nothing to stderr. The process exits `0` only on a success envelope.
+
+### Success
+
+```json
+{
+  "ok": true,
+  "command": "run",
+  "site": "xiaohongshu",
+  "data": {},
+  "warnings": []
+}
+```
+
+The top-level fields are always present in the order `ok`, `command`, `site`, `data`, and `warnings`.
+
+### Failure
+
+```json
+{
+  "ok": false,
+  "command": "run",
+  "site": "xiaohongshu",
+  "error": {
+    "code": "WORKFLOW_EXECUTION_FAILED",
+    "message": "Workflow execution failed",
+    "stage": "execute_workflow",
+    "retryable": false,
+    "hint": "Inspect error.details.executorError, bounded logs, and screenshot context; retry if appropriate, or repair the workflow source and use `xhscli replace` for this version.",
+    "details": {}
+  }
+}
+```
+
+Every error object contains stable `code`, concise `message`, `stage`, boolean `retryable`, actionable `hint`, and machine-readable `details`. Handled failures are serialized to stdout as this envelope; no stack trace is written to stderr. Executor previews, logs, and error values are bounded and common credential patterns are redacted.
+
+### Exit Codes
+
+| Exit | Error codes |
+|---:|---|
+| `0` | Success |
+| `1` | `INTERNAL_ERROR` |
+| `2` | `USAGE_ERROR`, `INVALID_WORKFLOW_NAME`, `INVALID_PARAMS` |
+| `3` | `WORKFLOW_NOT_FOUND`, `VERSION_NOT_FOUND` |
+| `4` | `INVALID_WORKFLOW_SOURCE`, `MANIFEST_INVALID`, `SOURCE_HASH_MISMATCH` |
+| `5` | `STORE_IO_ERROR`, `LOCK_TIMEOUT` |
+| `6` | `EXECUTOR_NOT_FOUND`, `EXECUTOR_SPAWN_FAILED`, `EXECUTOR_TIMEOUT`, `EXECUTOR_PROTOCOL_ERROR` |
+| `7` | `WORKFLOW_EXECUTION_FAILED` |
+
+### Error Codes
+
+| Code | Retryable | Agent action |
+|---|---|---|
+| `USAGE_ERROR` | `false` | Correct the invocation from `error.details` or `xhscli --help`. |
+| `INVALID_WORKFLOW_NAME` | `false` | Use the slug pattern in `details`, or list valid names. |
+| `INVALID_PARAMS` | `false` | Correct the option, JSON, schema, or file path identified in `details`. |
+| `WORKFLOW_NOT_FOUND` | `false` | Run `xhscli list`; `details.availableWorkflows` contains safe available names. |
+| `VERSION_NOT_FOUND` | `false` | Run `xhscli versions <name>`; `details.availableVersions` lists valid versions. |
+| `INVALID_WORKFLOW_SOURCE` | `false` | Fix the reported syntax line or source-size issue, then retry. |
+| `MANIFEST_INVALID` | `false` | Do not execute. Repair or restore the manifest, then verify with `xhscli show`. |
+| `SOURCE_HASH_MISMATCH` | `false` | Do not execute. Repair or restore source or manifest, then verify with `xhscli show`. |
+| `STORE_IO_ERROR` | `false` | Check the operation, path, permissions, and OS code in `details`, then retry. |
+| `LOCK_TIMEOUT` | `true` | Retry after the active writer finishes; reduce concurrency if needed. |
+| `EXECUTOR_NOT_FOUND` | `false` | Configure an existing executor command or entry path from `details.executor`. |
+| `EXECUTOR_SPAWN_FAILED` | `false` | Inspect `details.executor` and the OS error, verify executability, then retry. |
+| `EXECUTOR_TIMEOUT` | `true` | Increase `--timeout-ms` or reduce workflow scope, then retry. |
+| `EXECUTOR_PROTOCOL_ERROR` | `false` | Repair the executor to emit one valid JSON result object; inspect bounded previews in `details`. |
+| `WORKFLOW_EXECUTION_FAILED` | executor-defined, default `false` | Inspect `details.executorError`, result, bounded logs, and screenshot context, then retry or repair with `replace`. |
 
 ## Commands
 
 ```sh
-xhscli list [--json]
-xhscli versions <name> [--json]
-xhscli show <name> [--version N] [--json]
+xhscli list
+xhscli versions <name>
+xhscli show <name> [--version N]
 xhscli save <name> --file script.mjs \
   [--description text] [--risk read|write] \
-  [--tag <tag>]... [--params-schema file] [--json]
+  [--tag <tag>]... [--params-schema file]
 xhscli replace <name> --version N --file script.mjs \
   [--description text] [--risk read|write] \
-  [--tag <tag>]... [--params-schema file] [--json]
+  [--tag <tag>]... [--params-schema file]
 xhscli run <name> [--version N] \
-  [--params '<json>' | --params-file file] \
-  [--timeout-ms N] [--json]
+  [--params '<json>' | --params-file file] [--timeout-ms N]
+xhscli help
+xhscli --help
+xhscli --version
 ```
 
-### Discover
+There is no output-mode switch. JSON is the only format for operational commands. Running without a command is a `USAGE_ERROR`; `help`, `--help`, and `--version` remain ordinary discovery output.
+
+### List, Versions, And Show
 
 ```sh
-xhscli list --json
-xhscli versions xhs-workflow-name --json
-xhscli show xhs-workflow-name --version 1 --json
+xhscli list
+xhscli versions search-keyword-posts-comments
+xhscli show search-keyword-posts-comments --version 1
 ```
 
-`list --json` and `versions --json` return manifests with validation applied. `show --json` additionally returns the exact `source` and stored file `path`.
+- `list.data` contains `{ storeRoot, workflows }`. Each workflow is its validated latest manifest plus stored `path`.
+- `versions.data` contains `{ name, versions }` with validated manifests in ascending version order.
+- `show.data` contains `{ name, version, manifest, source, path, manifestPath }`.
 
 ### Save
 
 ```sh
-xhscli save xhs-workflow-name \
+xhscli save search-keyword-posts-comments \
   --file ./workflow.mjs \
-  --description "Search Xiaohongshu and extract posts" \
+  --description "Search Xiaohongshu by keyword and return posts, media, comments, and replies" \
   --risk read \
-  --tag xiaohongshu --tag search \
-  --params-schema ./params.schema.json \
-  --json
+  --tag xiaohongshu --tag search --tag comments --tag keyword \
+  --params-schema migrations/xhs-weekend-script.params.schema.json
 ```
 
-`risk` defaults to `read`. Tags are repeatable and deduplicated. The `--file` bytes are stored unchanged, and every call creates a new version.
+`risk` defaults to `read`. Tags are repeatable, trimmed, and deduplicated. `--file` bytes are stored unchanged and syntax-checked. Saving an existing name allocates and publishes the next version without overwriting history. `save.data` contains `{ name, version, manifest, path, manifestPath }`.
 
 ### Replace
 
 ```sh
-xhscli replace xhs-workflow-name \
+xhscli replace search-keyword-posts-comments \
   --version 1 \
   --file ./workflow.mjs \
-  --description "Updated development baseline" \
-  --json
+  --description "Updated development baseline"
 ```
 
-`replace` is an explicit development-time escape hatch, not the normal publication path. It validates the workflow slug, requires an existing `--version N`, validates the existing manifest and source integrity, syntax-checks the new module, preserves the version number, recomputes `sourceSha256` and `sourceBytes`, adds or updates the manifest `updatedAt`, and updates metadata `updatedAt` while preserving `createdAt`. Omitted description, risk, tag, and params-schema options preserve the existing manifest values. The updated version directory is staged and swapped under the same cross-process lock and durable atomic-write rules as `save`. Saving changed workflows should still use `xhscli save` so history remains append-only.
+`replace` is an explicit development-time escape hatch, not normal publication. It requires an existing version, verifies the existing manifest and source integrity, syntax-checks the replacement, preserves the version number and `createdAt`, recomputes source hash and bytes, and updates manifest/metadata `updatedAt`. Omitted description, risk, tag, and params-schema options preserve existing values. The swapped version is staged under the same lock and durable-write rules as `save`. `replace.data` has the same shape as `save.data`.
 
 ### Run
 
 ```sh
-xhscli run xhs-workflow-name --json
-xhscli run xhs-workflow-name --version 1 \
+xhscli run search-keyword-posts-comments --version 1 \
   --params '{"keyword":"周末去哪玩"}' \
-  --timeout-ms 120000 --json
+  --timeout-ms 180000
 ```
 
-`xhscli` passes the persisted `workflow.mjs` path to the execution-only executor and preserves the executor's canonical `result`, `logs`, optional `error`, and optional `screenshot`. `run --json` emits those fields at the top level with the resolved site, name, version, and `sourceSha256`. The process exits `0` only when the executor exits `0` and reports `ok: true`.
+`xhscli` validates the stored source and passes its path to the executor. On success, `run.data` contains:
 
-With a local JavaScript executor checkout, configure it explicitly:
+```json
+{
+  "name": "search-keyword-posts-comments",
+  "version": 1,
+  "sourceSha256": "<resolved source hash>",
+  "path": "<stored workflow.mjs path>",
+  "result": {},
+  "logs": ["..."],
+  "screenshot": {}
+}
+```
+
+`screenshot` is omitted when the executor does not provide it. The executor receives `--timeout-ms` when supplied. `xhscli` also enforces a parent-side hard timeout five seconds beyond that value to contain a hung executor.
+
+If the executor reports `ok: false`, exits unsuccessfully despite reporting success, or reports `RUN_TIMEOUT`, `xhscli` returns a structured error envelope. `WORKFLOW_EXECUTION_FAILED` details preserve the resolved workflow identity, exit code, signal, executor result, downstream error, bounded/redacted logs, `logsTruncated`, and optional screenshot context. `EXECUTOR_TIMEOUT` includes timeout settings and bounded stdout/stderr previews when the parent had to terminate the process.
+
+With a local JavaScript executor checkout:
 
 ```sh
 xhscli --browser-code-tool /path/to/browser-code-tool/packages/cli/dist/index.js \
-  run xhs-workflow-name --json
+  run search-keyword-posts-comments
 ```
 
 ## Agent Flow
 
-The included DSH skill at [skills/xhscli/SKILL.md](skills/xhscli/SKILL.md) implements this flow:
-
-1. Discover with `xhscli list --json`.
-2. Inspect risk, params schema, version, and source with `xhscli show <name> --json`.
-3. Execute with `xhscli run <name> --json`, optionally pinning `--version` and supplying JSON params.
-
-Install the skill into a Harness home with:
+The repository copy of the DSH skill is [skills/xhscli/SKILL.md](skills/xhscli/SKILL.md). Install or refresh it with:
 
 ```sh
 mkdir -p "${DSH_HOME:-$HOME/.dsh}/skills/xhscli"
 cp skills/xhscli/SKILL.md "${DSH_HOME:-$HOME/.dsh}/skills/xhscli/SKILL.md"
 ```
 
-Agents should not write the workflow store directly or call `browser-code-tool` directly for a saved workflow.
+Agents should:
 
-## Migration
+1. Discover with `xhscli list` and inspect `data.workflows`.
+2. Inspect risk, parameter schema, version, and source with `xhscli show <name> [--version N]`.
+3. Run with `xhscli run <name> [--version N] [--params <json> | --params-file <file>] [--timeout-ms <ms>]`.
+4. On failure, branch on `error.code`, `error.retryable`, `error.hint`, and `error.details` instead of parsing prose.
+5. Never edit the Harness store directly or invoke `browser-code-tool` for a saved workflow.
 
-Existing generated workflows are imported into the real user store, not committed here. The preferred migration commands are:
+Never place credentials in workflow source, parameters, metadata, logs, or error reports.
+
+## Migration And Current Baseline
+
+The Harness store is intentionally kept to one Xiaohongshu workflow: `search-keyword-posts-comments@1`. Import it with:
 
 ```sh
-xhscli save search-popular-first-level-comments \
-  --file /tmp/bct-xhs-acceptance-20261221/scripts/xiaohongshu-popular-first-level-comments/v1.mjs \
-  --description "Search Xiaohongshu popular posts and extract five unique notes with first-level comments" \
-  --risk read \
-  --tag xiaohongshu --tag search --tag comments --tag popular \
-  --json
-
 xhscli save search-keyword-posts-comments \
   --file /tmp/xhs-weekend-script.mjs \
-  --description "Search Xiaohongshu by keyword and extract five unique posts with post content and first-level comments" \
+  --description "Search Xiaohongshu by keyword and extract up to five unique posts with rich content, complete uncapped media, metrics, comments, replies, and limits for posts, comments, and replies" \
   --risk read \
   --tag xiaohongshu --tag search --tag comments --tag keyword \
-  --params-schema migrations/xhs-weekend-script.params.schema.json \
-  --json
+  --params-schema migrations/xhs-weekend-script.params.schema.json
 ```
 
-The first source has SHA-256 `cceecbbe1d9469d48a812d97c700955612424e41c987ec4c199ad3ab7649f2e6` and is stored byte-for-byte unchanged. The second is optional when its `/tmp` source exists; its schema documents the optional `keyword`, `expandReplies`, and `limit` parameters, with normalized `limit` defaults `{posts: 5, comments: 10, replies: 20}` and caps `{posts: 10, comments: 30, replies: 50}`, plus the workflow's `周末去哪玩` default. `limit.media` is intentionally absent and rejected by the schema because media is never capped.
+The optional `keyword`, `expandReplies`, and `limit` parameters are documented by [the params schema](migrations/xhs-weekend-script.params.schema.json). `limit` defaults to `{ "posts": 5, "comments": 10, "replies": 20 }` and caps at `{ "posts": 10, "comments": 30, "replies": 50 }`. `limit.media` is intentionally absent and rejected because media is never capped.
 
-Posts, top-level comments, and replies are the only limited collections and each reports its effective limit, returned count, known total or displayed count, and truncation flag. Every selected post returns its complete media collection: `media.returned` equals `media.total`, `media.truncated` is `false`, and no `media.limit` field is emitted. Each media item includes an absolute full URL, index, type (`image`, `video`, or `live-photo`), media ID, poster and thumbnail URLs when exposed, width, height, duration when available, and the live-photo flag, with `null` for genuinely absent metadata. Reply expansion completeness is reported separately from reply limit truncation so a fully expanded comment can still have a deliberately capped reply array.
+Posts, top-level comments, and replies are the only limited collections. Every selected post returns its complete media collection: `media.returned` equals `media.total`, `media.truncated` is `false`, and no `media.limit` field is emitted. Each media item includes an absolute URL, index, type (`image`, `video`, or `live-photo`), media ID, poster/thumbnail URLs when exposed, dimensions, duration when available, and live-photo status, using `null` for genuinely absent metadata. Reply expansion completeness is reported separately from reply limit truncation.
 
-An explicitly authorized development iteration of an existing baseline can be applied in place with `xhscli replace <name> --version N --file <script.mjs> --json`; this preserves the version number instead of creating a new one.
+Authorized development iteration of an existing baseline uses `xhscli replace <name> --version N --file <script.mjs>` and preserves the version number. Normal changes should use `xhscli save` so history remains append-only.
 
-By default these commands write beneath `~/.dsh/browser-workflows/sites/xiaohongshu/workflows/`. No migrated `workflow.mjs`, manifest, metadata, run output, or credential belongs in Git.
+By default, the CLI stores data under `~/.dsh/browser-workflows/sites/xiaohongshu/workflows/`. No stored `workflow.mjs`, manifest, metadata, run output, or credential belongs in Git.
 
 ## Verification
 
@@ -194,4 +280,4 @@ By default these commands write beneath `~/.dsh/browser-workflows/sites/xiaohong
 npm run check
 ```
 
-The suite uses Node's built-in test runner. Store tests cover root/site isolation, slug and version validation, append-only allocation, explicit in-place replacement, atomic publication, cross-process locking, syntax validation, and manifest/hash integrity. CLI tests use a fake JavaScript `browser-code-tool` entry to cover save, replace, list, versions, show, run, params files, ego/profile flag order, stable JSON, preserved failure output, and exit codes.
+The suite uses Node's built-in test runner. It covers store isolation, append-only save, explicit in-place replace, atomic publication, cross-process locking, source syntax checks, manifest and hash integrity, JSON-only envelopes, all stable error categories and exit mappings, credential redaction, bounded executor failures, timeout handling, and the one-workflow real Harness store contract.

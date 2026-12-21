@@ -74,7 +74,10 @@ test('workflow names and versions are validated and save allocations are append-
   const manager = new WorkflowManager({ storeRoot: root, site: 'xiaohongshu' })
 
   for (const invalidName of ['Uppercase', 'bad_name', 'bad--name', '-leading', 'trailing-', 'a/b', '..', '']) {
-    await assert.rejects(() => manager.save(invalidName, { source: source('bad') }), error => error.code === 'INVALID_NAME')
+    await assert.rejects(
+      () => manager.save(invalidName, { source: source('bad') }),
+      error => error.code === 'INVALID_WORKFLOW_NAME' && error.details.field === 'workflow name',
+    )
   }
 
   const first = await manager.save('search-notes', {
@@ -100,13 +103,13 @@ test('workflow names and versions are validated and save allocations are append-
   assert.deepEqual((await manager.versions('search-notes')).map(manifest => manifest.version), [1, 2])
   assert.equal(await readFile(manager.workflowPath('search-notes', 1), 'utf8'), source('first'))
 
-  assert.throws(() => parseVersion('0'), error => error.code === 'INVALID_VERSION')
-  assert.throws(() => parseVersion('-1'), error => error.code === 'INVALID_VERSION')
-  assert.throws(() => parseVersion('1.5'), error => error.code === 'INVALID_VERSION')
+  assert.throws(() => parseVersion('0'), error => error.code === 'INVALID_PARAMS')
+  assert.throws(() => parseVersion('-1'), error => error.code === 'INVALID_PARAMS')
+  assert.throws(() => parseVersion('1.5'), error => error.code === 'INVALID_PARAMS')
   await assert.rejects(() => manager.show('search-notes', { version: 3 }), error => error.code === 'VERSION_NOT_FOUND')
-  await assert.rejects(() => manager.save('search-notes', { source: source('x'), risk: 'admin' }), error => error.code === 'INVALID_RISK')
-  await assert.rejects(() => manager.save('search-notes', { source: source('x'), risk: null }), error => error.code === 'INVALID_RISK')
-  await assert.rejects(() => manager.save('search-notes', { source: source('x'), tags: [''] }), error => error.code === 'INVALID_TAGS')
+  await assert.rejects(() => manager.save('search-notes', { source: source('x'), risk: 'admin' }), error => error.code === 'INVALID_PARAMS')
+  await assert.rejects(() => manager.save('search-notes', { source: source('x'), risk: null }), error => error.code === 'INVALID_PARAMS')
+  await assert.rejects(() => manager.save('search-notes', { source: source('x'), tags: [''] }), error => error.code === 'INVALID_PARAMS')
 })
 
 test('manifests and source hashes are validated on every read', async t => {
@@ -158,7 +161,10 @@ test('manifests and source hashes are validated on every read', async t => {
   const metadataPath = manager.metadataPath('checked-workflow')
   const metadata = JSON.parse(await readFile(metadataPath, 'utf8'))
   await writeFile(metadataPath, `${JSON.stringify({ ...metadata, latestVersion: 2, versions: [1, 2] }, null, 2)}\n`)
-  await assert.rejects(() => manager.show('checked-workflow'), error => error.code === 'STORE_CORRUPTION')
+  await assert.rejects(
+    () => manager.show('checked-workflow'),
+    error => error.code === 'MANIFEST_INVALID' && error.retryable === false,
+  )
 
   const paths = await listTree(root)
   assert.equal(paths.some(path => path.includes('.tmp-')), false)
@@ -170,11 +176,11 @@ test('syntax-invalid workflow modules are rejected before publication', async t 
 
   await assert.rejects(
     () => manager.save('broken', { source: 'export default function run( {' }),
-    error => error.code === 'INVALID_SOURCE',
+    error => error.code === 'INVALID_WORKFLOW_SOURCE' && error.details.line === 1,
   )
   await assert.rejects(
     () => manager.save('empty', { source: '' }),
-    error => error.code === 'INVALID_SOURCE',
+    error => error.code === 'INVALID_WORKFLOW_SOURCE' && error.details.reason === 'empty_source',
   )
   assert.equal((await manager.list()).workflows.length, 0)
 })
@@ -269,7 +275,7 @@ test('replace updates one existing version in place while save stays append-only
   )
   await assert.rejects(
     () => manager.replace('iterated-workflow', { version: 1, source: 'export default function run( {' }),
-    error => error.code === 'INVALID_SOURCE',
+    error => error.code === 'INVALID_WORKFLOW_SOURCE',
   )
   assert.equal((await manager.show('iterated-workflow', { version: 1 })).source, source('first-replaced-again'))
 

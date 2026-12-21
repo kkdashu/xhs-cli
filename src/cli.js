@@ -1,22 +1,33 @@
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { executeWorkflow } from './browser-executor.js'
 import { resolveRuntimeConfig } from './config.js'
-import { XhscliError, errorMessage, serializeError } from './errors.js'
+import {
+  XhscliError,
+  createErrorEnvelope,
+  createSuccessEnvelope,
+  errorMessage,
+  exitCodeForError,
+  textPreview,
+  truncateText,
+} from './errors.js'
 import { WorkflowManager } from './manager.js'
-import { parseVersion } from './utils.js'
+import { SAFE_SLUG_PATTERN, parseVersion } from './utils.js'
 
+const PACKAGE_VERSION = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+).version
+const SUPPORTED_COMMANDS = ['list', 'versions', 'show', 'save', 'replace', 'run', 'help']
 const GLOBAL_OPTIONS = [
   'store-root',
   'site',
   'browser-code-tool',
   'ego-browser',
   'profile-id',
-  'json',
   'help',
 ]
-
 const COMMAND_OPTIONS = {
   list: [],
   versions: [],
@@ -26,15 +37,13 @@ const COMMAND_OPTIONS = {
   run: ['version', 'params', 'params-file', 'timeout-ms'],
   help: [],
 }
-
 const OPTION_DEFINITIONS = {
   'store-root': { type: 'string' },
   site: { type: 'string' },
   'browser-code-tool': { type: 'string' },
   'ego-browser': { type: 'string' },
   'profile-id': { type: 'string' },
-  json: { type: 'boolean' },
-  help: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
   version: { type: 'string' },
   file: { type: 'string' },
   description: { type: 'string' },
@@ -45,16 +54,34 @@ const OPTION_DEFINITIONS = {
   'params-file': { type: 'string' },
   'timeout-ms': { type: 'string' },
 }
+const OPTIONS_WITH_VALUES = new Set([
+  'store-root',
+  'site',
+  'browser-code-tool',
+  'ego-browser',
+  'profile-id',
+  'version',
+  'file',
+  'description',
+  'risk',
+  'tag',
+  'params-schema',
+  'params',
+  'params-file',
+  'timeout-ms',
+])
 
 const HELP_TEXT = `xhscli - versioned browser workflows for DeepSeek Harness
 
 Usage:
-  xhscli [global options] list [--json]
-  xhscli [global options] versions <name> [--json]
-  xhscli [global options] show <name> [--version N] [--json]
+  xhscli [global options] list
+  xhscli [global options] versions <name>
+  xhscli [global options] show <name> [--version N]
   xhscli [global options] save <name> --file <script.mjs> [options]
   xhscli [global options] replace <name> --version N --file <script.mjs> [options]
-  xhscli [global options] run <name> [--version N] [--params <json> | --params-file <file>] [--timeout-ms <ms>] [--json]
+  xhscli [global options] run <name> [--version N] [--params <json> | --params-file <file>] [--timeout-ms <ms>]
+  xhscli --help
+  xhscli --version
 
 Save and replace options:
   --description <text>       Version description
@@ -73,7 +100,7 @@ Global options:
   --browser-code-tool <path> Executor command or Node.js entry path
   --ego-browser <path>       Passed before the executor's run subcommand
   --profile-id <id>          Passed before the executor's run subcommand
-  --json                     Emit one stable machine-readable JSON document
+  -h, --help                 Show this help
 
 Environment:
   DSH_HOME                   Defaults to ~/.dsh
@@ -82,66 +109,158 @@ Environment:
   BROWSER_CODE_TOOL_BIN      Defaults to browser-code-tool
   EGO_BROWSER_BIN            Optional ego-browser executable passed to the executor
   EGO_PROFILE_ID             Optional ego profile id passed to the executor
+
+Output contract:
+  Every command except help and --version writes exactly one JSON document to stdout.
+  Success: {"ok":true,"command":...,"site":...,"data":...,"warnings":[]}
+  Failure: {"ok":false,"command":...,"site":...,"error":{"code":...,"message":...,"stage":...,"retryable":...,"hint":...,"details":{}}}
+
+Exit codes:
+  0 success; 1 internal error; 2 usage/input; 3 not found; 4 source/manifest integrity;
+  5 store I/O or lock; 6 executor launch/timeout/protocol; 7 workflow execution failed.
 `
 
-function printJson(value) {
+function writeJsonDocument(value) {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`)
 }
 
-function parsePositiveInteger(value, label) {
+function errorCode(error) {
+  return error && typeof error === 'object' && 'code' in error ? error.code : undefined
+}
+
+function inputValue(value) {
+  if (typeof value === 'string') return truncateText(value, 200)
+  if (value === null || typeof value === 'number' || typeof value === 'boolean') return value
+  return { type: typeof value }
+}
+
+function parsePositiveInteger(value, label, stage = 'validate_input') {
   if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) {
-    throw new XhscliError('INVALID_ARGUMENT', `${label} must be a positive integer`)
+    throw new XhscliError('INVALID_PARAMS', `${label} must be a positive integer`, {
+      stage,
+      details: { field: label, value: inputValue(value), reason: 'positive_integer_required' },
+    })
   }
   const parsed = Number(value)
   if (!Number.isSafeInteger(parsed)) {
-    throw new XhscliError('INVALID_ARGUMENT', `${label} is outside the safe integer range`)
+    throw new XhscliError('INVALID_PARAMS', `${label} is outside the safe integer range`, {
+      stage,
+      details: { field: label, value: inputValue(value), reason: 'safe_integer_required' },
+    })
   }
   return parsed
 }
 
-function parseJsonText(text, code, label) {
+function parseJsonText(text, label, details = {}) {
   try {
     return JSON.parse(text)
   } catch (error) {
-    throw new XhscliError(code, `${label} is not valid JSON: ${errorMessage(error)}`, { cause: error })
-  }
-}
-
-async function readUtf8File(path, label) {
-  try {
-    return await readFile(resolve(path), 'utf8')
-  } catch (error) {
-    throw new XhscliError('INPUT_READ_FAILED', `Could not read ${label} ${path}: ${errorMessage(error)}`, {
+    const parseMessage = errorMessage(error)
+    const positionMatch = parseMessage.match(/position\s+(\d+)/i)
+    const lineMatch = parseMessage.match(/line\s+(\d+)\s+column\s+(\d+)/i)
+    throw new XhscliError('INVALID_PARAMS', `${label} is not valid JSON`, {
       cause: error,
+      stage: details.stage ?? 'validate_params',
+      details: {
+        field: label,
+        reason: 'invalid_json',
+        ...details,
+        parsePosition: positionMatch === null ? null : Number(positionMatch[1]),
+        parseLine: lineMatch === null ? null : Number(lineMatch[1]),
+        parseColumn: lineMatch === null ? null : Number(lineMatch[2]),
+        parseMessage: textPreview(parseMessage, 1024),
+      },
     })
   }
 }
 
-async function readBufferFile(path, label) {
+async function readUtf8File(path, label, option, code = 'USAGE_ERROR') {
+  const resolvedPath = resolve(path)
   try {
-    return await readFile(resolve(path))
+    return await readFile(resolvedPath, 'utf8')
   } catch (error) {
-    throw new XhscliError('INPUT_READ_FAILED', `Could not read ${label} ${path}: ${errorMessage(error)}`, {
+    throw new XhscliError(code, `Could not read ${label}`, {
       cause: error,
+      details: {
+        option,
+        path: resolvedPath,
+        reason: 'input_unreadable',
+        osCode: errorCode(error) ?? null,
+      },
+    })
+  }
+}
+
+async function readBufferFile(path, label, option) {
+  const resolvedPath = resolve(path)
+  try {
+    return await readFile(resolvedPath)
+  } catch (error) {
+    throw new XhscliError('USAGE_ERROR', `Could not read ${label}`, {
+      cause: error,
+      details: {
+        option,
+        path: resolvedPath,
+        reason: 'input_unreadable',
+        osCode: errorCode(error) ?? null,
+      },
     })
   }
 }
 
 async function readWorkflowInput(values) {
   if (values.file === undefined) {
-    throw new XhscliError('INVALID_ARGUMENT', '--file <script.mjs> is required')
+    throw new XhscliError('USAGE_ERROR', '--file <script.mjs> is required', {
+      details: { option: '--file', reason: 'required' },
+    })
   }
-  const source = await readBufferFile(values.file, 'workflow source')
+  const source = await readBufferFile(values.file, 'workflow source', '--file')
   let paramsSchema
   if (values['params-schema'] !== undefined) {
-    const schemaText = await readUtf8File(values['params-schema'], 'params schema')
-    paramsSchema = parseJsonText(
-      schemaText,
-      'INVALID_PARAMS_SCHEMA',
-      `params schema ${values['params-schema']}`,
+    const schemaPath = resolve(values['params-schema'])
+    const schemaText = await readUtf8File(
+      schemaPath,
+      'params schema',
+      '--params-schema',
+      'INVALID_PARAMS',
     )
+    paramsSchema = parseJsonText(schemaText, '--params-schema', {
+      option: '--params-schema',
+      path: schemaPath,
+      stage: 'validate_input',
+    })
   }
   return { source, paramsSchema }
+}
+
+async function readParamsInput(values) {
+  if (values.params !== undefined && values['params-file'] !== undefined) {
+    throw new XhscliError('INVALID_PARAMS', 'Pass either --params or --params-file, not both', {
+      details: {
+        fields: ['--params', '--params-file'],
+        reason: 'mutually_exclusive',
+      },
+    })
+  }
+  if (values.params !== undefined) {
+    parseJsonText(values.params, '--params', { option: '--params' })
+    return { params: values.params }
+  }
+  if (values['params-file'] !== undefined) {
+    const paramsPath = resolve(values['params-file'])
+    const paramsText = await readUtf8File(
+      paramsPath,
+      'params file',
+      '--params-file',
+      'INVALID_PARAMS',
+    )
+    parseJsonText(paramsText, '--params-file', {
+      option: '--params-file',
+      path: paramsPath,
+    })
+    return { paramsFile: values['params-file'] }
+  }
+  return {}
 }
 
 function parseCommand(argv) {
@@ -154,33 +273,76 @@ function parseCommand(argv) {
       strict: true,
     })
   } catch (error) {
-    throw new XhscliError('INVALID_ARGUMENT', errorMessage(error), { cause: error })
+    throw new XhscliError('USAGE_ERROR', 'Invalid command-line options', {
+      cause: error,
+      details: {
+        reason: 'option_parse_failed',
+        parseMessage: textPreview(errorMessage(error), 1024),
+      },
+    })
   }
 
   const positionals = parsed.positionals
+  if (positionals.length === 0 && parsed.values.help !== true) {
+    throw new XhscliError('USAGE_ERROR', 'A command is required', {
+      details: { reason: 'command_required', supportedCommands: SUPPORTED_COMMANDS },
+    })
+  }
+
   const command = positionals[0] ?? 'help'
   if (!Object.hasOwn(COMMAND_OPTIONS, command)) {
-    throw new XhscliError('UNKNOWN_COMMAND', `Unknown command "${command}"`)
+    throw new XhscliError('USAGE_ERROR', `Unknown command "${truncateText(command, 100)}"`, {
+      details: {
+        reason: 'unknown_command',
+        command: truncateText(command, 100),
+        supportedCommands: SUPPORTED_COMMANDS,
+      },
+    })
   }
   const allowedOptions = new Set([...GLOBAL_OPTIONS, ...COMMAND_OPTIONS[command]])
   for (const key of Object.keys(parsed.values)) {
     if (!allowedOptions.has(key)) {
-      throw new XhscliError('INVALID_ARGUMENT', `Option --${key} is not valid for command "${command}"`)
+      throw new XhscliError('USAGE_ERROR', `Option --${key} is not valid for command "${command}"`, {
+        details: {
+          reason: 'option_not_allowed_for_command',
+          option: `--${key}`,
+          command,
+        },
+      })
     }
   }
 
   const isHelp = command === 'help' || parsed.values.help === true
-  const expectedMaximum = isHelp ? 2 : command === 'list' ? 1 : 2
-  const expectedMinimum = isHelp
-    ? 0
-    : command === 'save' || command === 'replace' || command === 'versions' || command === 'show' || command === 'run'
-      ? 2
-      : 1
-  if (positionals.length < expectedMinimum || positionals.length > expectedMaximum) {
-    throw new XhscliError('INVALID_ARGUMENT', `Wrong number of positional arguments for command "${command}"`)
+  if (isHelp) {
+    if (positionals.length > 2) {
+      throw new XhscliError('USAGE_ERROR', 'Too many arguments for help', {
+        details: { reason: 'wrong_positional_count', command: 'help', maximum: 2, actual: positionals.length },
+      })
+    }
+    return { command: 'help', positionals, values: parsed.values, isHelp }
   }
 
-  return { command, positionals, values: parsed.values }
+  const requiresName = ['versions', 'show', 'save', 'replace', 'run'].includes(command)
+  const expectedMinimum = requiresName ? 2 : 1
+  const expectedMaximum = requiresName ? 2 : 1
+  if (positionals.length < expectedMinimum || positionals.length > expectedMaximum) {
+    throw new XhscliError(
+      'USAGE_ERROR',
+      requiresName && positionals.length < 2
+        ? `Command "${command}" requires a workflow name`
+        : `Wrong number of positional arguments for command "${command}"`,
+      {
+        details: {
+          reason: requiresName && positionals.length < 2 ? 'workflow_name_required' : 'wrong_positional_count',
+          command,
+          minimum: expectedMinimum,
+          maximum: expectedMaximum,
+          actual: positionals.length,
+        },
+      },
+    )
+  }
+  return { command, positionals, values: parsed.values, isHelp }
 }
 
 function configFromValues(values) {
@@ -193,127 +355,82 @@ function configFromValues(values) {
   })
 }
 
-function renderList(result) {
-  if (result.workflows.length === 0) return `No workflows for ${result.site}.\n`
-  const lines = [`${result.workflows.length} workflow${result.workflows.length === 1 ? '' : 's'} for ${result.site}:`]
-  for (const workflow of result.workflows) {
-    const tags = workflow.tags.length > 0 ? `  [${workflow.tags.join(', ')}]` : ''
-    lines.push(`  ${workflow.name}  v${workflow.version}  ${workflow.risk}${tags}`)
-    if (workflow.description) lines.push(`    ${workflow.description}`)
+function inferOptionValue(argv, name) {
+  const flag = `--${name}`
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index]
+    if (argument === flag && index + 1 < argv.length) return argv[index + 1]
+    if (argument.startsWith(`${flag}=`)) return argument.slice(flag.length + 1)
   }
-  return `${lines.join('\n')}\n`
+  return undefined
 }
 
-function renderVersions(result) {
-  const lines = [`${result.name} versions for ${result.site}:`]
-  for (const manifest of result.versions) {
-    lines.push(
-      `  v${manifest.version}  ${manifest.risk}  sha256:${manifest.sourceSha256}  ${manifest.createdAt}`,
-    )
-    if (manifest.description) lines.push(`    ${manifest.description}`)
+function inferCommand(argv) {
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index]
+    if (argument === '--') {
+      return argv[index + 1] ?? 'xhscli'
+    }
+    if (argument === '-h' || argument === '--help') continue
+    if (argument.startsWith('--')) {
+      const equalsIndex = argument.indexOf('=')
+      const name = equalsIndex < 0 ? argument.slice(2) : argument.slice(2, equalsIndex)
+      if (equalsIndex < 0 && OPTIONS_WITH_VALUES.has(name)) index += 1
+      continue
+    }
+    if (argument.startsWith('-')) continue
+    return truncateText(argument, 100)
   }
-  return `${lines.join('\n')}\n`
+  return 'xhscli'
 }
 
-function renderShow(result) {
-  const manifest = result.manifest
-  const lines = [
-    `Workflow: ${result.site}/${result.name}@${result.version}`,
-    `Risk: ${manifest.risk}`,
-    `Tags: ${manifest.tags.length > 0 ? manifest.tags.join(', ') : '(none)'}`,
-    `SHA-256: ${manifest.sourceSha256}`,
-    `Created: ${manifest.createdAt}`,
-    `Path: ${result.path}`,
-  ]
-  if (manifest.description) lines.push(`Description: ${manifest.description}`)
-  if (manifest.paramsSchema !== undefined) {
-    lines.push('Params schema:', JSON.stringify(manifest.paramsSchema, null, 2))
-  }
-  lines.push('', '--- workflow.mjs ---', result.source.replace(/\n$/, ''))
-  return `${lines.join('\n')}\n`
-}
-
-function runJson(result) {
-  const { execution, workflow } = result
-  return {
-    ok: result.ok,
-    site: workflow.site,
-    name: workflow.name,
-    version: workflow.version,
-    sourceSha256: workflow.manifest.sourceSha256,
-    result: execution.result,
-    logs: execution.logs,
-    ...(execution.error === undefined ? {} : { error: execution.error }),
-    ...(execution.screenshot === undefined ? {} : { screenshot: execution.screenshot }),
-  }
-}
-
-function renderRun(result) {
-  const { execution, workflow } = result
-  const lines = [
-    `Workflow: ${workflow.site}/${workflow.name}@${workflow.version}`,
-    `Status: ${result.ok ? 'succeeded' : 'failed'}`,
-    'Result:',
-    JSON.stringify(execution.result, null, 2),
-  ]
-  if (execution.logs.length > 0) {
-    lines.push(`Logs (${execution.logs.length}):`)
-    for (const entry of execution.logs) lines.push(`  ${entry.replace(/\n/g, '\n  ')}`)
-  }
-  if (execution.error !== undefined) {
-    lines.push(`Error [${execution.error.code ?? 'EXECUTOR_ERROR'}]: ${execution.error.message ?? JSON.stringify(execution.error)}`)
-  }
-  if (execution.screenshot !== undefined) {
-    lines.push(`Screenshot: ${execution.screenshot.mimeType ?? 'unknown'} (${execution.screenshot.bytes ?? 'unknown'} bytes)`)
-  }
-  return `${lines.join('\n')}\n`
+function envelopeContext(argv, parsed) {
+  const command = parsed?.positionals?.[0] ?? inferCommand(argv)
+  const requestedSite = parsed?.values?.site ?? inferOptionValue(argv, 'site') ?? process.env.XHSCLI_SITE
+  const site = typeof requestedSite === 'string' &&
+    requestedSite.length <= 100 &&
+    SAFE_SLUG_PATTERN.test(requestedSite)
+    ? requestedSite
+    : 'xiaohongshu'
+  return { command: textPreview(command, 100), site }
 }
 
 async function dispatch(parsed) {
   const { command, positionals, values } = parsed
-  if (command === 'help' || values.help === true) {
-    process.stdout.write(HELP_TEXT)
-    return 0
-  }
-
   const config = configFromValues(values)
   const manager = new WorkflowManager({ storeRoot: config.storeRoot, site: config.site })
-  const json = values.json === true
 
   if (command === 'list') {
     const result = await manager.list()
-    if (json) printJson({ ok: true, ...result })
-    else process.stdout.write(renderList(result))
-    return 0
+    return {
+      command,
+      site: config.site,
+      data: { storeRoot: result.storeRoot, workflows: result.workflows },
+    }
   }
 
   const name = positionals[1]
 
   if (command === 'versions') {
     const versions = await manager.versions(name)
-    const result = { site: config.site, name, versions }
-    if (json) printJson({ ok: true, ...result })
-    else process.stdout.write(renderVersions(result))
-    return 0
+    return { command, site: config.site, data: { name, versions } }
   }
 
   if (command === 'show') {
     const version = values.version === undefined ? undefined : parseVersion(values.version)
     const result = await manager.show(name, { version })
-    if (json) {
-      printJson({
-        ok: true,
-        site: result.site,
+    return {
+      command,
+      site: config.site,
+      data: {
         name: result.name,
         version: result.version,
         manifest: result.manifest,
         source: result.source,
         path: result.path,
-      })
-    } else {
-      process.stdout.write(renderShow(result))
+        manifestPath: result.manifestPath,
+      },
     }
-    return 0
   }
 
   if (command === 'save') {
@@ -325,26 +442,27 @@ async function dispatch(parsed) {
       tags: values.tag ?? [],
       paramsSchema,
     })
-    if (json) {
-      printJson({
-        ok: true,
-        site: saved.site,
+    return {
+      command,
+      site: config.site,
+      data: {
         name: saved.name,
         version: saved.version,
         manifest: saved.manifest,
         path: saved.path,
-      })
-    } else {
-      process.stdout.write(`Saved ${saved.site}/${saved.name} as v${saved.version}\n${saved.path}\n`)
+        manifestPath: saved.manifestPath,
+      },
     }
-    return 0
   }
 
   if (command === 'replace') {
     if (values.version === undefined) {
-      throw new XhscliError('INVALID_ARGUMENT', 'replace requires --version <N>')
+      throw new XhscliError('INVALID_PARAMS', 'replace requires --version <N>', {
+        stage: 'validate_input',
+        details: { field: '--version', command: 'replace', reason: 'required' },
+      })
     }
-    const version = parseVersion(values.version)
+    const version = parseVersion(values.version, '--version')
     const { source, paramsSchema } = await readWorkflowInput(values)
     const replaced = await manager.replace(name, {
       version,
@@ -354,63 +472,78 @@ async function dispatch(parsed) {
       tags: values.tag,
       paramsSchema,
     })
-    if (json) {
-      printJson({
-        ok: true,
-        site: replaced.site,
+    return {
+      command,
+      site: config.site,
+      data: {
         name: replaced.name,
         version: replaced.version,
         manifest: replaced.manifest,
         path: replaced.path,
-      })
-    } else {
-      process.stdout.write(`Replaced ${replaced.site}/${replaced.name} at v${replaced.version}\n${replaced.path}\n`)
+        manifestPath: replaced.manifestPath,
+      },
     }
-    return 0
   }
 
   if (command === 'run') {
-    if (values.params !== undefined && values['params-file'] !== undefined) {
-      throw new XhscliError('INVALID_ARGUMENT', 'Pass either --params or --params-file, not both')
-    }
-    if (values.params !== undefined) {
-      parseJsonText(values.params, 'INVALID_PARAMS', '--params')
-    }
-    const version = values.version === undefined ? undefined : parseVersion(values.version)
+    const paramsInput = await readParamsInput(values)
+    const version = values.version === undefined ? undefined : parseVersion(values.version, '--version')
     const timeoutMs = values['timeout-ms'] === undefined
       ? undefined
-      : parsePositiveInteger(values['timeout-ms'], '--timeout-ms')
+      : parsePositiveInteger(values['timeout-ms'], '--timeout-ms', 'validate_params')
     const result = await executeWorkflow({
       manager,
       name,
       version,
-      params: values.params,
-      paramsFile: values['params-file'],
+      ...paramsInput,
       timeoutMs,
       browserCodeTool: config.browserCodeTool,
       egoBrowserPath: config.egoBrowserPath,
       profileId: config.profileId,
     })
-    if (json) printJson(runJson(result))
-    else process.stdout.write(renderRun(result))
-    return result.ok ? 0 : 1
+    const { execution, workflow } = result
+    return {
+      command,
+      site: config.site,
+      data: {
+        name: workflow.name,
+        version: workflow.version,
+        sourceSha256: workflow.manifest.sourceSha256,
+        path: workflow.path,
+        result: execution.result,
+        logs: execution.logs,
+        ...(execution.screenshot === undefined ? {} : { screenshot: execution.screenshot }),
+        ...(execution.error === undefined ? {} : { error: execution.error }),
+      },
+    }
   }
 
-  throw new XhscliError('UNKNOWN_COMMAND', `Unknown command "${command}"`)
+  throw new XhscliError('USAGE_ERROR', `Unknown command "${truncateText(command, 100)}"`, {
+    details: { reason: 'unknown_command', command: truncateText(command, 100), supportedCommands: SUPPORTED_COMMANDS },
+  })
 }
 
 export async function runCli(argv) {
-  const jsonRequested = argv.includes('--json')
+  if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v')) {
+    process.stdout.write(`${PACKAGE_VERSION}\n`)
+    process.exitCode = 0
+    return
+  }
+
+  let parsed
   try {
-    const parsed = parseCommand(argv)
-    process.exitCode = await dispatch(parsed)
-  } catch (error) {
-    if (jsonRequested) {
-      printJson({ ok: false, error: serializeError(error) })
-    } else {
-      const code = error instanceof XhscliError ? error.code : 'INTERNAL_ERROR'
-      process.stderr.write(`xhscli: ${code}: ${errorMessage(error)}\n`)
+    parsed = parseCommand(argv)
+    if (parsed.isHelp) {
+      process.stdout.write(HELP_TEXT)
+      process.exitCode = 0
+      return
     }
-    process.exitCode = 1
+    const outcome = await dispatch(parsed)
+    writeJsonDocument(createSuccessEnvelope(outcome.command, outcome.site, outcome.data))
+    process.exitCode = 0
+  } catch (error) {
+    const context = envelopeContext(argv, parsed)
+    writeJsonDocument(createErrorEnvelope(context.command, context.site, error))
+    process.exitCode = exitCodeForError(error)
   }
 }

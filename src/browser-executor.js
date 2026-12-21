@@ -1,22 +1,81 @@
 import { spawn } from 'node:child_process'
+import { constants } from 'node:fs'
+import { access, stat } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
-import { XhscliError, errorMessage } from './errors.js'
+import {
+  XhscliError,
+  boundedLogs,
+  errorMessage,
+  textPreview,
+  truncateText,
+} from './errors.js'
 import { isPlainObject } from './utils.js'
 
 const MAX_PROCESS_OUTPUT_BYTES = 32 * 1024 * 1024
+const MAX_STDERR_BYTES = 64 * 1024
+const DEFAULT_TIMEOUT_GRACE_MS = 5_000
+const KILL_ESCALATION_MS = 1_000
 const JS_ENTRY_PATTERN = /\.(?:cjs|mjs|js)$/i
+const RETRYABLE_SPAWN_CODES = new Set(['EAGAIN', 'EMFILE', 'ENFILE'])
 
 function browserInvocation(command, cwd) {
   if (JS_ENTRY_PATTERN.test(command)) {
     const entryPath = isAbsolute(command) ? command : resolve(cwd, command)
-    return { executable: process.execPath, prefixArgs: [entryPath] }
+    return { executable: process.execPath, prefixArgs: [entryPath], entryPath }
   }
   return { executable: command, prefixArgs: [] }
 }
 
+function executorContext(options, invocation, cwd) {
+  return {
+    command: options.browserCodeTool,
+    executable: invocation.executable,
+    ...(invocation.entryPath === undefined ? {} : { entryPath: invocation.entryPath }),
+    cwd,
+    ...(options.egoBrowserPath === undefined ? {} : { egoBrowserPath: options.egoBrowserPath }),
+    profileConfigured: options.profileId !== undefined,
+  }
+}
+
+async function validateJavaScriptEntry(invocation, context) {
+  if (invocation.entryPath === undefined) return
+  let info
+  try {
+    info = await stat(invocation.entryPath)
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw new XhscliError('EXECUTOR_NOT_FOUND', 'Configured browser executor entry file was not found', {
+        cause: error,
+        details: { reason: 'entry_not_found', executor: context },
+      })
+    }
+    throw new XhscliError('EXECUTOR_SPAWN_FAILED', 'Could not inspect the configured browser executor entry file', {
+      cause: error,
+      retryable: RETRYABLE_SPAWN_CODES.has(error?.code),
+      details: { reason: 'entry_inaccessible', osCode: error?.code ?? null, executor: context },
+    })
+  }
+  if (!info.isFile()) {
+    throw new XhscliError('EXECUTOR_SPAWN_FAILED', 'Configured browser executor entry path is not a file', {
+      details: { reason: 'entry_not_file', executor: context },
+    })
+  }
+  try {
+    await access(invocation.entryPath, constants.R_OK)
+  } catch (error) {
+    throw new XhscliError('EXECUTOR_SPAWN_FAILED', 'Configured browser executor entry file is not readable', {
+      cause: error,
+      retryable: RETRYABLE_SPAWN_CODES.has(error?.code),
+      details: { reason: 'entry_unreadable', osCode: error?.code ?? null, executor: context },
+    })
+  }
+}
+
 export function buildBrowserExecutorArgs(options) {
   if (options.params !== undefined && options.paramsFile !== undefined) {
-    throw new XhscliError('INVALID_ARGUMENT', 'Pass either params or paramsFile, not both')
+    throw new XhscliError('INVALID_PARAMS', 'Pass either params or paramsFile, not both', {
+      details: { fields: ['params', 'paramsFile'], reason: 'mutually_exclusive' },
+    })
   }
   const args = []
   if (options.egoBrowserPath !== undefined) args.push('--ego-browser', options.egoBrowserPath)
@@ -30,6 +89,7 @@ export function buildBrowserExecutorArgs(options) {
 
 function runProcess(executable, args, options) {
   return new Promise(resolvePromise => {
+    const detached = process.platform !== 'win32'
     let child
     try {
       child = spawn(executable, args, {
@@ -37,9 +97,18 @@ function runProcess(executable, args, options) {
         env: options.env,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
+        detached,
       })
     } catch (error) {
-      resolvePromise({ spawnError: error, exitCode: null, signal: null, stdout: '', stderr: '', overflow: false })
+      resolvePromise({
+        spawnError: error,
+        exitCode: null,
+        signal: null,
+        stdout: '',
+        stderr: '',
+        overflow: false,
+        timedOut: false,
+      })
       return
     }
 
@@ -48,13 +117,52 @@ function runProcess(executable, args, options) {
     let stdoutBytes = 0
     let stderrBytes = 0
     let overflow = false
+    let timedOut = false
     let spawnError
+    let timeoutTimer
+    let killTimer
+    let settled = false
+
+    function signalChild(signal) {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      if (detached && child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, signal)
+          return
+        } catch (error) {
+          if (error?.code === 'ESRCH') return
+        }
+      }
+      try {
+        child.kill(signal)
+      } catch {
+        // The process can exit between the state check and signal delivery.
+      }
+    }
+
+    function settle(result) {
+      if (settled) return
+      settled = true
+      if (timeoutTimer !== undefined) clearTimeout(timeoutTimer)
+      if (killTimer !== undefined) clearTimeout(killTimer)
+      resolvePromise(result)
+    }
+
+    if (options.hardTimeoutMs !== undefined) {
+      timeoutTimer = setTimeout(() => {
+        timedOut = true
+        signalChild('SIGTERM')
+        killTimer = setTimeout(() => signalChild('SIGKILL'), KILL_ESCALATION_MS)
+        killTimer.unref?.()
+      }, Math.max(1, options.hardTimeoutMs))
+      timeoutTimer.unref?.()
+    }
 
     child.stdout.on('data', chunk => {
       const remaining = MAX_PROCESS_OUTPUT_BYTES - stdoutBytes
       if (remaining <= 0) {
         overflow = true
-        child.kill('SIGKILL')
+        signalChild('SIGKILL')
         return
       }
       const accepted = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk
@@ -62,12 +170,12 @@ function runProcess(executable, args, options) {
       stdoutBytes += accepted.byteLength
       if (chunk.byteLength > remaining) {
         overflow = true
-        child.kill('SIGKILL')
+        signalChild('SIGKILL')
       }
     })
     child.stderr.on('data', chunk => {
-      if (stderrBytes >= 64 * 1024) return
-      const remaining = 64 * 1024 - stderrBytes
+      if (stderrBytes >= MAX_STDERR_BYTES) return
+      const remaining = MAX_STDERR_BYTES - stderrBytes
       const accepted = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk
       stderrChunks.push(accepted)
       stderrBytes += accepted.byteLength
@@ -76,32 +184,97 @@ function runProcess(executable, args, options) {
       spawnError = error
     })
     child.on('close', (exitCode, signal) => {
-      resolvePromise({
+      settle({
         spawnError,
         exitCode,
         signal,
         stdout: Buffer.concat(stdoutChunks, stdoutBytes).toString('utf8'),
         stderr: Buffer.concat(stderrChunks, stderrBytes).toString('utf8'),
+        stdoutBytes,
+        stderrBytes,
         overflow,
+        timedOut,
       })
     })
   })
 }
 
-function validateExecutionResult(value) {
+function protocolError(message, details, cause) {
+  return new XhscliError('EXECUTOR_PROTOCOL_ERROR', message, { cause, details })
+}
+
+function validateExecutionResult(value, context) {
   if (!isPlainObject(value)) {
-    throw new XhscliError('EXECUTOR_OUTPUT_INVALID', 'browser-code-tool output must be a JSON object')
+    throw protocolError('Executor JSON output must be an object', {
+      reason: 'output_not_object',
+      receivedType: value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value,
+      ...context,
+    })
   }
   if (typeof value.ok !== 'boolean' || !Object.hasOwn(value, 'result') || !Array.isArray(value.logs)) {
-    throw new XhscliError('EXECUTOR_OUTPUT_INVALID', 'browser-code-tool output must contain ok, result, and logs')
+    throw protocolError('Executor JSON output is missing required fields', {
+      reason: 'required_fields_missing',
+      required: ['ok', 'result', 'logs'],
+      present: {
+        ok: typeof value.ok === 'boolean',
+        result: Object.hasOwn(value, 'result'),
+        logs: Array.isArray(value.logs),
+      },
+      ...context,
+    })
   }
   if (!value.logs.every(entry => typeof entry === 'string')) {
-    throw new XhscliError('EXECUTOR_OUTPUT_INVALID', 'browser-code-tool logs must be strings')
+    throw protocolError('Executor JSON logs must be an array of strings', {
+      reason: 'invalid_logs',
+      ...context,
+    })
   }
-  if (!value.ok && !isPlainObject(value.error)) {
-    throw new XhscliError('EXECUTOR_OUTPUT_INVALID', 'failed browser-code-tool output must contain an error object')
+  if (!value.ok && (
+    !isPlainObject(value.error) ||
+    typeof value.error.code !== 'string' ||
+    typeof value.error.message !== 'string'
+  )) {
+    throw protocolError('Executor failure JSON must contain an error with string code and message', {
+      reason: 'invalid_error_object',
+      ...context,
+    })
+  }
+  if (Object.hasOwn(value, 'error') && value.error !== undefined && !isPlainObject(value.error)) {
+    throw protocolError('Executor error field must be an object when present', {
+      reason: 'invalid_error_object',
+      ...context,
+    })
+  }
+  if (Object.hasOwn(value, 'screenshot') && !isPlainObject(value.screenshot)) {
+    throw protocolError('Executor screenshot field must be an object when present', {
+      reason: 'invalid_screenshot',
+      ...context,
+    })
   }
   return value
+}
+
+function workflowSummary(resolved) {
+  return {
+    name: resolved.name,
+    version: resolved.version,
+    sourceSha256: resolved.manifest.sourceSha256,
+    path: resolved.path,
+  }
+}
+
+function executionFailureDetails(resolved, execution, processResult) {
+  const bounded = boundedLogs(execution.logs)
+  return {
+    workflow: workflowSummary(resolved),
+    exitCode: processResult.exitCode,
+    signal: processResult.signal,
+    result: execution.result,
+    logs: bounded.logs,
+    logsTruncated: bounded.truncated,
+    executorError: execution.error,
+    ...(execution.screenshot === undefined ? {} : { screenshot: execution.screenshot }),
+  }
 }
 
 export async function executeWorkflow(options) {
@@ -116,43 +289,92 @@ export async function executeWorkflow(options) {
   })
   const cwd = resolve(options.cwd ?? process.cwd())
   const invocation = browserInvocation(options.browserCodeTool, cwd)
+  const executor = executorContext(options, invocation, cwd)
+  await validateJavaScriptEntry(invocation, executor)
+
+  const timeoutGraceMs = options.timeoutGraceMs ?? DEFAULT_TIMEOUT_GRACE_MS
+  const hardTimeoutMs = options.hardTimeoutMs ?? (
+    options.timeoutMs === undefined ? undefined : options.timeoutMs + timeoutGraceMs
+  )
   const processResult = await runProcess(
     invocation.executable,
     [...invocation.prefixArgs, ...args],
-    { cwd, env: options.env ?? process.env },
+    { cwd, env: options.env ?? process.env, hardTimeoutMs },
   )
 
   if (processResult.spawnError) {
     const missing = processResult.spawnError?.code === 'ENOENT'
+    const retryable = RETRYABLE_SPAWN_CODES.has(processResult.spawnError?.code)
     throw new XhscliError(
-      missing ? 'BROWSER_CODE_TOOL_NOT_FOUND' : 'BROWSER_CODE_TOOL_SPAWN_FAILED',
-      missing
-        ? `Could not find browser-code-tool executable: ${options.browserCodeTool}`
-        : `Could not launch browser-code-tool: ${errorMessage(processResult.spawnError)}`,
-      { cause: processResult.spawnError },
+      missing ? 'EXECUTOR_NOT_FOUND' : 'EXECUTOR_SPAWN_FAILED',
+      missing ? 'Configured browser executor was not found' : 'Could not start the browser executor',
+      {
+        cause: processResult.spawnError,
+        retryable,
+        details: {
+          reason: missing ? 'executable_not_found' : 'spawn_failed',
+          osCode: processResult.spawnError?.code ?? null,
+          executor,
+        },
+      },
     )
   }
   if (processResult.overflow) {
-    throw new XhscliError('EXECUTOR_OUTPUT_TOO_LARGE', 'browser-code-tool output exceeded the 32 MiB limit')
+    throw protocolError('Executor output exceeded the 32 MiB limit', {
+      reason: 'output_too_large',
+      maxStdoutBytes: MAX_PROCESS_OUTPUT_BYTES,
+      stdoutBytes: processResult.stdoutBytes,
+      stderrBytes: processResult.stderrBytes,
+      exitCode: processResult.exitCode,
+      signal: processResult.signal,
+      executor,
+    })
+  }
+  if (processResult.timedOut) {
+    throw new XhscliError('EXECUTOR_TIMEOUT', 'Browser executor exceeded the hard timeout', {
+      details: {
+        reason: 'hard_timeout',
+        workflow: workflowSummary(resolved),
+        timeoutMs: options.timeoutMs ?? null,
+        hardTimeoutMs,
+        exitCode: processResult.exitCode,
+        signal: processResult.signal,
+        stdoutBytes: processResult.stdoutBytes,
+        stderrBytes: processResult.stderrBytes,
+        stdoutPreview: textPreview(processResult.stdout, 4096),
+        stderrPreview: textPreview(processResult.stderr, 4096),
+        executor,
+      },
+    })
   }
 
+  const protocolContext = {
+    executor,
+    exitCode: processResult.exitCode,
+    signal: processResult.signal,
+    stdoutBytes: processResult.stdoutBytes,
+    stderrBytes: processResult.stderrBytes,
+    stdoutPreview: textPreview(processResult.stdout, 2048),
+    stderrPreview: textPreview(processResult.stderr, 4096),
+  }
   let parsed
   try {
     parsed = JSON.parse(processResult.stdout)
   } catch (error) {
-    throw new XhscliError(
-      'EXECUTOR_OUTPUT_INVALID',
-      `browser-code-tool did not return valid JSON (exit ${processResult.exitCode ?? 'signal'}): ${errorMessage(error)}`,
-      { cause: error },
-    )
+    throw protocolError('Executor did not return valid JSON', {
+      reason: processResult.stdout.length === 0 ? 'empty_output' : 'invalid_json',
+      parseMessage: truncateText(errorMessage(error), 512),
+      ...protocolContext,
+    }, error)
   }
-  let execution = validateExecutionResult(parsed)
+  let execution = validateExecutionResult(parsed, protocolContext)
 
   if (execution.ok && processResult.exitCode !== 0) {
     execution = {
       ok: false,
       result: execution.result,
       logs: execution.logs,
+      ...(execution.screenshot === undefined ? {} : { screenshot: execution.screenshot }),
       error: {
         code: 'EXECUTOR_EXIT_MISMATCH',
         message: `browser-code-tool reported success but exited with status ${processResult.exitCode ?? processResult.signal}`,
@@ -160,8 +382,18 @@ export async function executeWorkflow(options) {
     }
   }
 
+  if (!execution.ok || processResult.exitCode !== 0) {
+    const timeout = execution.error?.code === 'RUN_TIMEOUT'
+    const retryable = timeout || execution.error?.retryable === true
+    throw new XhscliError(
+      timeout ? 'EXECUTOR_TIMEOUT' : 'WORKFLOW_EXECUTION_FAILED',
+      timeout ? 'Workflow execution timed out' : 'Workflow execution failed',
+      { retryable, details: executionFailureDetails(resolved, execution, processResult) },
+    )
+  }
+
   return {
-    ok: execution.ok && processResult.exitCode === 0,
+    ok: true,
     workflow: {
       site: resolved.site,
       name: resolved.name,

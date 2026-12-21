@@ -6,6 +6,9 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 
 const cliPath = resolve('bin/xhscli.js')
+const SUCCESS_KEYS = ['ok', 'command', 'site', 'data', 'warnings']
+const ERROR_KEYS = ['ok', 'command', 'site', 'error']
+const ERROR_OBJECT_KEYS = ['code', 'message', 'stage', 'retryable', 'hint', 'details']
 
 function runCli(args, options = {}) {
   return new Promise((resolvePromise, reject) => {
@@ -27,6 +30,34 @@ function runCli(args, options = {}) {
 function parseJsonResult(result) {
   assert.equal(result.stderr, '')
   return JSON.parse(result.stdout)
+}
+
+function parseSuccess(result, command, expectedCode = 0) {
+  assert.equal(result.code, expectedCode)
+  const envelope = parseJsonResult(result)
+  assert.deepEqual(Object.keys(envelope), SUCCESS_KEYS)
+  assert.equal(envelope.ok, true)
+  assert.equal(envelope.command, command)
+  assert.equal(envelope.site, 'xiaohongshu')
+  assert.deepEqual(envelope.warnings, [])
+  return envelope
+}
+
+function parseFailure(result, command, expectedCode, expectedErrorCode) {
+  assert.equal(result.code, expectedCode)
+  const envelope = parseJsonResult(result)
+  assert.deepEqual(Object.keys(envelope), ERROR_KEYS)
+  assert.equal(envelope.ok, false)
+  assert.equal(envelope.command, command)
+  assert.equal(envelope.site, 'xiaohongshu')
+  assert.deepEqual(Object.keys(envelope.error), ERROR_OBJECT_KEYS)
+  assert.equal(typeof envelope.error.message, 'string')
+  assert.equal(typeof envelope.error.stage, 'string')
+  assert.equal(typeof envelope.error.retryable, 'boolean')
+  assert.equal(typeof envelope.error.hint, 'string')
+  assert.equal(typeof envelope.error.details, 'object')
+  assert.equal(envelope.error.code, expectedErrorCode)
+  return envelope
 }
 
 const fakeExecutor = `import { readFile } from 'node:fs/promises'
@@ -52,7 +83,22 @@ if (params?.mode === 'fail') {
     ok: false,
     result: null,
     logs: ['about to fail'],
-    error: { code: 'FAKE_FAILURE', message: 'intentional failure' }
+    screenshot: { mimeType: 'image/png', data: 'ZmFrZS1wbmc=', bytes: 9 },
+    error: {
+      code: 'FAKE_FAILURE',
+      message: 'intentional failure with Bearer secret-token-value',
+      password: 'super-secret',
+      details: { cookie: 'session=secret-cookie' }
+    }
+  }))
+  process.exit(1)
+}
+if (params?.mode === 'timeout') {
+  process.stdout.write(JSON.stringify({
+    ok: false,
+    result: null,
+    logs: ['waiting until timeout'],
+    error: { code: 'RUN_TIMEOUT', message: 'intentional timeout' }
   }))
   process.exit(1)
 }
@@ -68,7 +114,7 @@ process.stdout.write(JSON.stringify({
 }))
 `
 
-test('CLI covers save, list, versions, show, run, params, and executor failures', async t => {
+test('CLI returns one success envelope for save, list, versions, show, and run', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'xhscli-cli-test-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
 
@@ -101,11 +147,10 @@ test('CLI covers save, list, versions, show, run, params, and executor failures'
     '--tag', 'search',
     '--tag', 'comments',
     '--params-schema', schemaPath,
-    '--json',
   ])
-  assert.equal(savedFirstResult.code, 0, savedFirstResult.stderr)
-  const savedFirst = parseJsonResult(savedFirstResult)
-  assert.equal(savedFirst.ok, true)
+  const savedFirstEnvelope = parseSuccess(savedFirstResult, 'save')
+  const savedFirst = savedFirstEnvelope.data
+  assert.equal(savedFirst.name, 'search-workflow')
   assert.equal(savedFirst.version, 1)
   assert.equal(savedFirst.manifest.description, 'First fake workflow')
   assert.equal(savedFirst.manifest.risk, 'read')
@@ -119,37 +164,32 @@ test('CLI covers save, list, versions, show, run, params, and executor failures'
     '--description', 'Second fake workflow',
     '--risk', 'write',
     '--tag', 'comments',
-    '--json',
   ])
-  assert.equal(savedSecondResult.code, 0, savedSecondResult.stderr)
-  const savedSecond = parseJsonResult(savedSecondResult)
+  const savedSecond = parseSuccess(savedSecondResult, 'save').data
   assert.equal(savedSecond.version, 2)
   assert.equal(savedSecond.manifest.risk, 'write')
 
-  const listResult = await runCli(['list', '--store-root', storeRoot, '--json'])
+  const listResult = await runCli(['list', '--store-root', storeRoot])
   assert.equal(listResult.code, 0, listResult.stderr)
-  const listed = parseJsonResult(listResult)
-  assert.equal(listed.ok, true)
-  assert.equal(listed.site, 'xiaohongshu')
+  const listed = parseSuccess(listResult, 'list').data
   assert.equal(listed.storeRoot, resolve(storeRoot))
   assert.equal(listed.workflows.length, 1)
   assert.equal(listed.workflows[0].name, 'search-workflow')
   assert.equal(listed.workflows[0].version, 2)
 
-  const versionsResult = await runCli(['versions', 'search-workflow', '--store-root', storeRoot, '--json'])
+  const versionsResult = await runCli(['versions', 'search-workflow', '--store-root', storeRoot])
   assert.equal(versionsResult.code, 0, versionsResult.stderr)
-  const versions = parseJsonResult(versionsResult)
+  const versions = parseSuccess(versionsResult, 'versions').data
+  assert.equal(versions.name, 'search-workflow')
   assert.deepEqual(versions.versions.map(manifest => manifest.version), [1, 2])
 
   const showResult = await runCli([
     'show', 'search-workflow',
     '--store-root', storeRoot,
     '--version', '1',
-    '--json',
   ])
   assert.equal(showResult.code, 0, showResult.stderr)
-  const shown = parseJsonResult(showResult)
-  assert.equal(shown.ok, true)
+  const shown = parseSuccess(showResult, 'show').data
   assert.equal(shown.version, 1)
   assert.equal(shown.source, firstSource)
   assert.equal(shown.path, savedFirst.path)
@@ -166,11 +206,10 @@ test('CLI covers save, list, versions, show, run, params, and executor failures'
     '--version', '1',
     '--params', rawParams,
     '--timeout-ms', '2500',
-    '--json',
   ])
   assert.equal(runResult.code, 0, runResult.stderr)
-  const executed = parseJsonResult(runResult)
-  assert.equal(executed.ok, true)
+  const executed = parseSuccess(runResult, 'run').data
+  assert.equal(executed.name, 'search-workflow')
   assert.equal(executed.version, 1)
   assert.equal(executed.sourceSha256, savedFirst.manifest.sourceSha256)
   assert.deepEqual(executed.logs, ['fake executed', 'argc=10'])
@@ -189,57 +228,85 @@ test('CLI covers save, list, versions, show, run, params, and executor failures'
     '--store-root', storeRoot,
     '--browser-code-tool', executorPath,
     '--params-file', paramsPath,
-    '--json',
   ])
   assert.equal(paramsFileResult.code, 0, paramsFileResult.stderr)
-  const paramsFileExecuted = parseJsonResult(paramsFileResult)
+  const paramsFileExecuted = parseSuccess(paramsFileResult, 'run').data
   assert.equal(paramsFileExecuted.version, 2)
   assert.deepEqual(paramsFileExecuted.result.params, paramsFileValue)
   assert.deepEqual(paramsFileExecuted.result.argv.slice(-2), ['--params-file', paramsPath])
-
-  const failureResult = await runCli([
-    'run', 'search-workflow',
-    '--store-root', storeRoot,
-    '--browser-code-tool', executorPath,
-    '--params', '{"mode":"fail"}',
-    '--json',
-  ])
-  assert.equal(failureResult.code, 1)
-  const failed = parseJsonResult(failureResult)
-  assert.equal(failed.ok, false)
-  assert.equal(failed.result, null)
-  assert.deepEqual(failed.logs, ['about to fail'])
-  assert.deepEqual(failed.error, { code: 'FAKE_FAILURE', message: 'intentional failure' })
-
-  const mismatchResult = await runCli([
-    'run', 'search-workflow',
-    '--store-root', storeRoot,
-    '--browser-code-tool', executorPath,
-    '--params', '{"mode":"exit-mismatch"}',
-    '--json',
-  ])
-  assert.equal(mismatchResult.code, 1)
-  const mismatch = parseJsonResult(mismatchResult)
-  assert.equal(mismatch.ok, false)
-  assert.deepEqual(mismatch.result, { mismatch: true })
-  assert.equal(mismatch.error.code, 'EXECUTOR_EXIT_MISMATCH')
 
   const invalidParams = await runCli([
     'run', 'search-workflow',
     '--store-root', storeRoot,
     '--browser-code-tool', executorPath,
     '--params', '{bad-json}',
-    '--json',
   ])
-  assert.equal(invalidParams.code, 1)
-  const invalidParamsJson = parseJsonResult(invalidParams)
-  assert.equal(invalidParamsJson.ok, false)
-  assert.equal(invalidParamsJson.error.code, 'INVALID_PARAMS')
+  const invalidParamsJson = parseFailure(invalidParams, 'run', 2, 'INVALID_PARAMS')
+  assert.equal(invalidParamsJson.error.details.option, '--params')
+  assert.equal(invalidParamsJson.error.details.reason, 'invalid_json')
 
-  const humanList = await runCli(['list', '--store-root', storeRoot])
-  assert.equal(humanList.code, 0, humanList.stderr)
-  assert.match(humanList.stdout, /search-workflow\s+v2\s+write/)
+  const obsoleteJsonFlag = await runCli(['list', '--store-root', storeRoot, '--json'])
+  const obsoleteFlagJson = parseFailure(obsoleteJsonFlag, 'list', 2, 'USAGE_ERROR')
+  assert.match(obsoleteFlagJson.error.details.parseMessage, /--json/)
+
   assert.equal(await readFile(savedFirst.path, 'utf8'), firstSource)
+})
+
+test('CLI preserves executor failures as redacted bounded error context', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'xhscli-cli-executor-errors-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+
+  const storeRoot = join(directory, 'store')
+  const sourcePath = join(directory, 'workflow.mjs')
+  const executorPath = join(directory, 'fake-browser-code-tool.mjs')
+  const source = `export default async function run() {\n  return 'ok'\n}\n`
+  await writeFile(sourcePath, source)
+  await writeFile(executorPath, fakeExecutor)
+  await runCli(['save', 'failure-workflow', '--store-root', storeRoot, '--file', sourcePath])
+
+  const failureResult = await runCli([
+    'run', 'failure-workflow',
+    '--store-root', storeRoot,
+    '--browser-code-tool', executorPath,
+    '--params', '{"mode":"fail"}',
+  ])
+  const failure = parseFailure(failureResult, 'run', 7, 'WORKFLOW_EXECUTION_FAILED')
+  assert.equal(failure.error.retryable, false)
+  assert.equal(failure.error.details.result, null)
+  assert.deepEqual(failure.error.details.logs, ['about to fail'])
+  assert.equal(failure.error.details.logsTruncated, false)
+  assert.deepEqual(failure.error.details.screenshot, {
+    mimeType: 'image/png',
+    data: 'ZmFrZS1wbmc=',
+    bytes: 9,
+  })
+  assert.equal(failure.error.details.executorError.code, 'FAKE_FAILURE')
+  assert.equal(failure.error.details.executorError.password, '[REDACTED]')
+  assert.equal(failure.error.details.executorError.details.cookie, '[REDACTED]')
+  assert.match(failure.error.details.executorError.message, /Bearer \[REDACTED\]/)
+  assert.doesNotMatch(failureResult.stdout, /secret-token-value|super-secret|secret-cookie/)
+
+  const mismatchResult = await runCli([
+    'run', 'failure-workflow',
+    '--store-root', storeRoot,
+    '--browser-code-tool', executorPath,
+    '--params', '{"mode":"exit-mismatch"}',
+  ])
+  const mismatch = parseFailure(mismatchResult, 'run', 7, 'WORKFLOW_EXECUTION_FAILED')
+  assert.deepEqual(mismatch.error.details.result, { mismatch: true })
+  assert.equal(mismatch.error.details.executorError.code, 'EXECUTOR_EXIT_MISMATCH')
+
+  const timeoutResult = await runCli([
+    'run', 'failure-workflow',
+    '--store-root', storeRoot,
+    '--browser-code-tool', executorPath,
+    '--params', '{"mode":"timeout"}',
+  ])
+  const timeout = parseFailure(timeoutResult, 'run', 6, 'EXECUTOR_TIMEOUT')
+  assert.equal(timeout.error.retryable, true)
+  assert.equal(timeout.error.details.executorError.code, 'RUN_TIMEOUT')
+  assert.deepEqual(timeout.error.details.logs, ['waiting until timeout'])
+  assert.equal(timeout.error.details.workflow.name, 'failure-workflow')
 })
 
 test('CLI replace updates only the requested version while save remains append-only', async t => {
@@ -266,12 +333,12 @@ test('CLI replace updates only the requested version while save remains append-o
   await writeFile(thirdPath, thirdSource)
   await writeFile(schemaPath, `${JSON.stringify(replacementSchema, null, 2)}\n`)
 
-  const savedOne = parseJsonResult(await runCli([
-    'save', 'iterated-cli', '--store-root', storeRoot, '--file', firstPath, '--json',
-  ]))
-  const savedTwo = parseJsonResult(await runCli([
-    'save', 'iterated-cli', '--store-root', storeRoot, '--file', secondPath, '--json',
-  ]))
+  const savedOne = parseSuccess(await runCli([
+    'save', 'iterated-cli', '--store-root', storeRoot, '--file', firstPath,
+  ]), 'save').data
+  const savedTwo = parseSuccess(await runCli([
+    'save', 'iterated-cli', '--store-root', storeRoot, '--file', secondPath,
+  ]), 'save').data
   assert.equal(savedOne.version, 1)
   assert.equal(savedTwo.version, 2)
 
@@ -285,11 +352,9 @@ test('CLI replace updates only the requested version while save remains append-o
     '--tag', 'iterated',
     '--tag', 'iterated',
     '--params-schema', schemaPath,
-    '--json',
   ])
   assert.equal(replaceResult.code, 0, replaceResult.stderr)
-  const replaced = parseJsonResult(replaceResult)
-  assert.equal(replaced.ok, true)
+  const replaced = parseSuccess(replaceResult, 'replace').data
   assert.equal(replaced.version, 1)
   assert.equal(replaced.manifest.description, 'Explicit development replacement')
   assert.equal(replaced.manifest.risk, 'write')
@@ -297,29 +362,41 @@ test('CLI replace updates only the requested version while save remains append-o
   assert.deepEqual(replaced.manifest.paramsSchema, replacementSchema)
   assert.equal(replaced.manifest.sourceBytes, Buffer.byteLength(replacementSource))
 
-  const shownFirst = parseJsonResult(await runCli([
-    'show', 'iterated-cli', '--store-root', storeRoot, '--version', '1', '--json',
-  ]))
-  const shownSecond = parseJsonResult(await runCli([
-    'show', 'iterated-cli', '--store-root', storeRoot, '--version', '2', '--json',
-  ]))
-  assert.equal(shownFirst.source, replacementSource)
-  assert.equal(shownFirst.manifest.sourceSha256, replaced.manifest.sourceSha256)
+  const preservedResult = await runCli([
+    'replace', 'iterated-cli',
+    '--store-root', storeRoot,
+    '--version', '1',
+    '--file', firstPath,
+  ])
+  const preserved = parseSuccess(preservedResult, 'replace').data
+  assert.equal(preserved.manifest.description, 'Explicit development replacement')
+  assert.equal(preserved.manifest.risk, 'write')
+  assert.deepEqual(preserved.manifest.tags, ['iterated'])
+  assert.deepEqual(preserved.manifest.paramsSchema, replacementSchema)
+
+  const shownFirst = parseSuccess(await runCli([
+    'show', 'iterated-cli', '--store-root', storeRoot, '--version', '1',
+  ]), 'show').data
+  const shownSecond = parseSuccess(await runCli([
+    'show', 'iterated-cli', '--store-root', storeRoot, '--version', '2',
+  ]), 'show').data
+  assert.equal(shownFirst.source, firstSource)
+  assert.equal(shownFirst.manifest.sourceSha256, preserved.manifest.sourceSha256)
   assert.equal(shownSecond.source, secondSource)
   assert.equal(shownSecond.manifest.createdAt, savedTwo.manifest.createdAt)
 
-  const versionsAfterReplace = parseJsonResult(await runCli([
-    'versions', 'iterated-cli', '--store-root', storeRoot, '--json',
-  ]))
+  const versionsAfterReplace = parseSuccess(await runCli([
+    'versions', 'iterated-cli', '--store-root', storeRoot,
+  ]), 'versions').data
   assert.deepEqual(versionsAfterReplace.versions.map(manifest => manifest.version), [1, 2])
 
-  const savedThree = parseJsonResult(await runCli([
-    'save', 'iterated-cli', '--store-root', storeRoot, '--file', thirdPath, '--json',
-  ]))
+  const savedThree = parseSuccess(await runCli([
+    'save', 'iterated-cli', '--store-root', storeRoot, '--file', thirdPath,
+  ]), 'save').data
   assert.equal(savedThree.version, 3)
-  const versionsAfterSave = parseJsonResult(await runCli([
-    'versions', 'iterated-cli', '--store-root', storeRoot, '--json',
-  ]))
+  const versionsAfterSave = parseSuccess(await runCli([
+    'versions', 'iterated-cli', '--store-root', storeRoot,
+  ]), 'versions').data
   assert.deepEqual(versionsAfterSave.versions.map(manifest => manifest.version), [1, 2, 3])
 
   const missingVersionResult = await runCli([
@@ -327,17 +404,22 @@ test('CLI replace updates only the requested version while save remains append-o
     '--store-root', storeRoot,
     '--version', '9',
     '--file', replacementPath,
-    '--json',
   ])
-  assert.equal(missingVersionResult.code, 1)
-  assert.equal(parseJsonResult(missingVersionResult).error.code, 'VERSION_NOT_FOUND')
+  const missingVersion = parseFailure(missingVersionResult, 'replace', 3, 'VERSION_NOT_FOUND')
+  assert.equal(missingVersion.error.details.requestedVersion, 9)
+  assert.deepEqual(missingVersion.error.details.availableVersions, [1, 2, 3])
 
   const missingVersionOptionResult = await runCli([
     'replace', 'iterated-cli',
     '--store-root', storeRoot,
     '--file', replacementPath,
-    '--json',
   ])
-  assert.equal(missingVersionOptionResult.code, 1)
-  assert.equal(parseJsonResult(missingVersionOptionResult).error.code, 'INVALID_ARGUMENT')
+  const missingVersionOption = parseFailure(
+    missingVersionOptionResult,
+    'replace',
+    2,
+    'INVALID_PARAMS',
+  )
+  assert.equal(missingVersionOption.error.details.field, '--version')
+  assert.equal(missingVersionOption.error.details.reason, 'required')
 })
