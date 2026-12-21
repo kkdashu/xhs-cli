@@ -24,8 +24,9 @@ const GLOBAL_OPTIONS = [
   'store-root',
   'site',
   'browser-code-tool',
-  'ego-browser',
-  'profile-id',
+  'playwright-cli',
+  'playwright-session',
+  'chrome-profile',
   'help',
 ]
 const COMMAND_OPTIONS = {
@@ -41,8 +42,9 @@ const OPTION_DEFINITIONS = {
   'store-root': { type: 'string' },
   site: { type: 'string' },
   'browser-code-tool': { type: 'string' },
-  'ego-browser': { type: 'string' },
-  'profile-id': { type: 'string' },
+  'playwright-cli': { type: 'string' },
+  'playwright-session': { type: 'string' },
+  'chrome-profile': { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'string' },
   file: { type: 'string' },
@@ -59,8 +61,9 @@ const OPTIONS_WITH_VALUES = new Set([
   'store-root',
   'site',
   'browser-code-tool',
-  'ego-browser',
-  'profile-id',
+  'playwright-cli',
+  'playwright-session',
+  'chrome-profile',
   'version',
   'file',
   'description',
@@ -105,8 +108,9 @@ Global options:
   --store-root <path>        Store root (default: $DSH_HOME/browser-workflows)
   --site <slug>              Site namespace (default: xiaohongshu)
   --browser-code-tool <path> Executor command or Node.js entry path
-  --ego-browser <path>       Passed before the executor's run subcommand
-  --profile-id <id>          Passed before the executor's run subcommand
+  --playwright-cli <path>    Playwright CLI executable (default: playwright-cli)
+  --playwright-session <name> Persistent Chrome session name (default: xhs)
+  --chrome-profile <path>    Dedicated Chrome user-data directory
   -h, --help                 Show this help
 
 Environment:
@@ -114,8 +118,9 @@ Environment:
   XHSCLI_STORE_ROOT          Overrides the default store root
   XHSCLI_SITE                Overrides the default site
   BROWSER_CODE_TOOL_BIN      Defaults to browser-code-tool
-  EGO_BROWSER_BIN            Optional ego-browser executable passed to the executor
-  EGO_PROFILE_ID             Optional ego profile id passed to the executor
+  PLAYWRIGHT_CLI_BIN         Defaults to playwright-cli
+  PLAYWRIGHT_CLI_SESSION     Persistent session name, defaults to xhs
+  XHSCLI_CHROME_PROFILE      Overrides the dedicated Chrome profile directory
 
 Output contract:
   Every command except help and --version writes exactly one JSON document to stdout.
@@ -358,8 +363,9 @@ function configFromValues(values) {
     storeRoot: values['store-root'],
     site: values.site,
     browserCodeTool: values['browser-code-tool'],
-    egoBrowser: values['ego-browser'],
-    profileId: values['profile-id'],
+    playwrightCli: values['playwright-cli'],
+    playwrightSession: values['playwright-session'],
+    chromeProfile: values['chrome-profile'],
   })
 }
 
@@ -507,8 +513,9 @@ async function dispatch(parsed) {
       timeoutMs,
       confirmWrite: values['confirm-write'] === true,
       browserCodeTool: config.browserCodeTool,
-      egoBrowserPath: config.egoBrowserPath,
-      profileId: config.profileId,
+      playwrightCli: config.playwrightCli,
+      playwrightSession: config.playwrightSession,
+      chromeProfilePath: config.chromeProfilePath,
     })
     const { execution, workflow } = result
     return {

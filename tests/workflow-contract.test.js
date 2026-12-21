@@ -6,6 +6,7 @@ import test from 'node:test'
 import { resolveRuntimeConfig } from '../src/config.js'
 
 const expectedWorkflowRisks = {
+  'authorize-session': 'read',
   'check-session': 'read',
   'get-account-profile': 'read',
   'get-post-detail': 'read',
@@ -32,7 +33,7 @@ function workflowVersionPaths(name) {
   }
 }
 
-test('the real store contains exactly nine unique v1 read and write workflows', async t => {
+test('the real store contains exactly ten unique v1 read and write workflows', async t => {
   let workflowEntries
   try {
     workflowEntries = await readdir(workflowsDirectory, { withFileTypes: true })
@@ -68,11 +69,13 @@ test('the real store contains exactly nine unique v1 read and write workflows', 
     assert.equal(manifest.paramsSchema?.type, 'object')
     assert.match(source, /export default async function run\(/)
     assert.doesNotMatch(source, /^import\s/m, `${name} must be one complete ES module`)
+    assert.doesNotMatch(source, /\bego(?:-browser|\s+lite)?\b/i, `${name} must not reference the retired ego runtime`)
     manifests[name] = manifest
     sources[name] = source
   }
 
   assert.match(manifests['check-session'].description, /session|login|verification|readiness/i)
+  assert.match(manifests['authorize-session'].description, /authorization|QR|Playwright CLI/i)
   assert.match(manifests['get-post-detail'].description, /one|post|detail|reopen/i)
   assert.match(manifests['get-account-profile'].description, /profile|recent notes|account/i)
   assert.match(manifests['list-note-drafts'].description, /list|draft|media|limit/i)
@@ -83,6 +86,7 @@ test('the real store contains exactly nine unique v1 read and write workflows', 
   assert.match(manifests['reply-to-comment'].description, /reply|commentId|dryRun|do not use/i)
 
   for (const [name, schemaFile] of Object.entries({
+    'authorize-session': 'authorize-session.params.schema.json',
     'check-session': 'check-session.params.schema.json',
     'get-account-profile': 'get-account-profile.params.schema.json',
     'get-post-detail': 'get-post-detail.params.schema.json',
@@ -133,6 +137,39 @@ test('the real store contains exactly nine unique v1 read and write workflows', 
   assert.match(sources[searchWorkflowName], /masterUrl/)
   assert.match(sources[searchWorkflowName], /posterUrl/)
   assert.match(sources[searchWorkflowName], /mediaComplete:/)
+})
+
+test('authorization workflow returns only a cropped QR image and preserves the Playwright CLI page', async t => {
+  const paths = workflowVersionPaths('authorize-session')
+  let source
+  try {
+    source = await readFile(paths.workflowPath, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      t.skip('real Harness workflow store is unavailable')
+      return
+    }
+    throw error
+  }
+  const workflow = await import(`${pathToFileURL(paths.workflowPath).href}?auth-contract=${Date.now()}`)
+  assert.equal(typeof workflow.default, 'function')
+  assert.equal(workflow.pageMode, 'existing')
+  assert.deepEqual(workflow.normalizeAuthorizeSessionParams(undefined), {})
+  assert.deepEqual(workflow.normalizeAuthorizeSessionParams({}), {})
+  assert.throws(
+    () => workflow.normalizeAuthorizeSessionParams({ qrPath: '/tmp/qr.png' }),
+    error => error?.code === 'INVALID_PARAMS',
+  )
+  assert.match(source, /status: 'authorization_required'/)
+  assert.match(source, /actionRequired: 'scan_qr'/)
+  assert.match(source, /qrCode:/)
+  assert.match(source, /dataUrl: 'data:image\/png;base64,'/)
+  assert.match(source, /page\.locator\('img, canvas'\)\.nth\(qr\.qrIndex\)/)
+  assert.match(source, /qrLocator\.screenshot\(\{ type: 'png'/)
+  assert.doesNotMatch(source, /page\.screenshot/)
+  assert.match(source, /status: 'authorized'/)
+  assert.match(source, /CAPTCHA_REQUIRED/)
+  assert.match(source, /CREATOR_ACCESS_REQUIRED/)
 })
 
 test('draft inventory and deletion workflows are complete, exact, and agent-safe', async t => {

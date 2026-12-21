@@ -34,8 +34,11 @@ export function resolveRuntimeConfig(options = {}) {
     firstNonEmpty(options.browserCodeTool, env.BROWSER_CODE_TOOL_BIN) ?? 'browser-code-tool',
     homeDirectory,
   )
-  const egoBrowserPath = firstNonEmpty(options.egoBrowser, env.EGO_BROWSER_BIN)
-  const profileId = firstNonEmpty(options.profileId, env.EGO_PROFILE_ID)
+  const playwrightCli = firstNonEmpty(options.playwrightCli, env.PLAYWRIGHT_CLI_BIN) ?? 'playwright-cli'
+  const playwrightSession = firstNonEmpty(options.playwrightSession, env.PLAYWRIGHT_CLI_SESSION) ?? 'xhs'
+  const chromeProfileValue = firstNonEmpty(options.chromeProfile, env.XHSCLI_CHROME_PROFILE)
+    ?? join(dshHome, 'playwright', 'profiles', site)
+  const chromeProfilePath = resolveUserPath(chromeProfileValue, cwd, homeDirectory)
 
   if (browserCodeTool === '') {
     throw new XhscliError('INVALID_PARAMS', 'browser-code-tool command must not be empty', {
@@ -48,7 +51,8 @@ export function resolveRuntimeConfig(options = {}) {
     storeRoot,
     site,
     browserCodeTool,
-    ...(egoBrowserPath === undefined ? {} : { egoBrowserPath: expandHome(egoBrowserPath, homeDirectory) }),
-    ...(profileId === undefined ? {} : { profileId }),
+    playwrightCli,
+    playwrightSession,
+    chromeProfilePath,
   }
 }

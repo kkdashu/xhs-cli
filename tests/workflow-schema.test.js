@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 const schemaUrl = new URL('../migrations/xhs-weekend-script.params.schema.json', import.meta.url)
+const authorizeSessionSchemaUrl = new URL('../migrations/authorize-session.params.schema.json', import.meta.url)
 const checkSessionSchemaUrl = new URL('../migrations/check-session.params.schema.json', import.meta.url)
 const postDetailSchemaUrl = new URL('../migrations/get-post-detail.params.schema.json', import.meta.url)
 const accountProfileSchemaUrl = new URL('../migrations/get-account-profile.params.schema.json', import.meta.url)
@@ -14,6 +15,7 @@ const replySchemaUrl = new URL('../migrations/reply-to-comment.params.schema.jso
 const readmeUrl = new URL('../README.md', import.meta.url)
 const skillUrl = new URL('../skills/xhscli/SKILL.md', import.meta.url)
 const workflowNames = [
+  'authorize-session',
   'check-session',
   'search-keyword-posts-comments',
   'get-post-detail',
@@ -48,6 +50,14 @@ test('search workflow params schema documents normalized limits and caps', async
   }
   assert.equal(Object.hasOwn(schema.properties, 'commentLimit'), false)
   assert.equal(schema.properties.expandReplies.default, true)
+})
+
+test('authorization workflow schema accepts an empty object only', async () => {
+  const schema = JSON.parse(await readFile(authorizeSessionSchemaUrl, 'utf8'))
+  assert.equal(schema.type, 'object')
+  assert.deepEqual(schema.properties, {})
+  assert.equal(schema.additionalProperties, false)
+  assert.match(schema.description, /cropped QR-code PNG|Playwright CLI/i)
 })
 
 test('draft list and delete workflows document complete inventory and exact approval targets', async () => {
@@ -140,7 +150,7 @@ test('write workflows require complete note content or exact reply targets and d
   assert.equal(reply.additionalProperties, false)
 })
 
-test('README and DSH skill document all nine workflows, write approval, JSON output, and errors', async () => {
+test('README and DSH skill document all ten workflows, write approval, JSON output, and errors', async () => {
   const readme = await readFile(readmeUrl, 'utf8')
   const skill = await readFile(skillUrl, 'utf8')
 

@@ -33,8 +33,10 @@ function executorContext(options, invocation, cwd) {
     executable: invocation.executable,
     ...(invocation.entryPath === undefined ? {} : { entryPath: invocation.entryPath }),
     cwd,
-    ...(options.egoBrowserPath === undefined ? {} : { egoBrowserPath: options.egoBrowserPath }),
-    profileConfigured: options.profileId !== undefined,
+    runtime: 'playwright-cli',
+    ...(options.playwrightCli === undefined ? {} : { playwrightCli: options.playwrightCli }),
+    ...(options.playwrightSession === undefined ? {} : { playwrightSession: options.playwrightSession }),
+    ...(options.chromeProfilePath === undefined ? {} : { chromeProfilePath: options.chromeProfilePath }),
   }
 }
 
@@ -79,8 +81,10 @@ export function buildBrowserExecutorArgs(options) {
     })
   }
   const args = []
-  if (options.egoBrowserPath !== undefined) args.push('--ego-browser', options.egoBrowserPath)
-  if (options.profileId !== undefined) args.push('--profile-id', options.profileId)
+  args.push('--runtime', 'playwright-cli')
+  if (options.playwrightCli !== undefined) args.push('--playwright-cli', options.playwrightCli)
+  if (options.playwrightSession !== undefined) args.push('--playwright-session', options.playwrightSession)
+  if (options.chromeProfilePath !== undefined) args.push('--chrome-profile', options.chromeProfilePath)
   args.push('run', options.sourcePath)
   if (options.params !== undefined) args.push('--params', options.params)
   if (options.paramsFile !== undefined) args.push('--params-file', options.paramsFile)
@@ -362,8 +366,9 @@ export async function executeWorkflow(options) {
     params: options.params,
     paramsFile: options.paramsFile,
     timeoutMs: options.timeoutMs,
-    egoBrowserPath: options.egoBrowserPath,
-    profileId: options.profileId,
+    playwrightCli: options.playwrightCli,
+    playwrightSession: options.playwrightSession,
+    chromeProfilePath: options.chromeProfilePath,
   })
   const cwd = resolve(options.cwd ?? process.cwd())
   const invocation = browserInvocation(options.browserCodeTool, cwd)

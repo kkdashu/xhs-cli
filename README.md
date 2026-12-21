@@ -2,10 +2,11 @@
 
 `xhscli` is an agent-first workflow manager and CLI for versioned Xiaohongshu browser automations owned by DeepSeek Harness. The CLI has one operating mode: every command except `help`, `--help`, and `--version` emits exactly one canonical JSON document on stdout, for both success and failure.
 
-The real Harness store contains nine distinct Xiaohongshu workflows, each at version 1: five read-only workflows and four explicitly approved write workflows. Run `xhscli list` to discover the live inventory instead of assuming a name or version exists:
+The real Harness store contains ten distinct Xiaohongshu workflows, each at version 1: six read-only workflows and four explicitly approved write workflows. Run `xhscli list` to discover the live inventory instead of assuming a name or version exists:
 
 | Workflow | Use it for | Boundary |
 |---|---|---|
+| `authorize-session` | Open the Xiaohongshu creator login through Playwright CLI in a dedicated persistent Chrome profile and return only the cropped QR-code PNG when authorization is required. | No credential entry or account changes; after scanning, rerun it to verify the authenticated creator session. |
 | `check-session` | Check Xiaohongshu session readiness, login or verification state, and an optional expected profile id. | Readiness only; does not perform login, verification, or account switching. |
 | `search-keyword-posts-comments` | Discover and select unique posts by keyword, including complete uncapped media, metrics, comments, replies, and explicit limits. | Keyword discovery and multi-post selection. |
 | `get-post-detail` | Reopen exactly one known post from its search context and verify the selected post id. | One known post; it does not search many posts or accept a different post as a fallback. |
@@ -16,7 +17,7 @@ The real Harness store contains nine distinct Xiaohongshu workflows, each at ver
 | `publish-note` | Validate and immediately publish one new image note from the logged-in creator center. | Public side effect; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Not for draft-only saves, edits, video/long-form content, or comments. |
 | `reply-to-comment` | Reopen an exact post, verify one exact top-level comment or nested reply id, and reply with the supplied text. | Public side effect; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Not for top-level comments, likes, discovery, or approximate targets. |
 
-Use the existing workflow that matches the capability instead of adding an alias or duplicating an existing workflow under another name. The five read workflows declare `risk: "read"`; the four write workflows declare `risk: "write"`.
+Use the existing workflow that matches the capability instead of adding an alias or duplicating an existing workflow under another name. The six read workflows declare `risk: "read"`; the four write workflows declare `risk: "write"`.
 
 Each saved version is one executable JavaScript ES module with the `browser-code-tool` shape:
 
@@ -31,7 +32,7 @@ There is no step engine, node graph, workflow DSL, run database, or model call i
 
 ## Install
 
-Requires Node.js 20 or newer.
+Requires Node.js 20 or newer and Playwright CLI (`npm install -g @playwright/cli`).
 
 ```sh
 npm install
@@ -39,7 +40,7 @@ npm link
 xhscli --help
 ```
 
-The package has no runtime dependencies. `npm link` exposes the `xhscli` binary globally.
+The package has no npm runtime dependencies. `npm link` exposes the `xhscli` binary globally, and Playwright CLI owns the persistent Chrome process.
 
 ## Configuration
 
@@ -50,15 +51,17 @@ The default store root is `$DSH_HOME/browser-workflows`, and `DSH_HOME` defaults
 | Store root | `--store-root <path>` | `XHSCLI_STORE_ROOT` | `$DSH_HOME/browser-workflows` |
 | Site slug | `--site <slug>` | `XHSCLI_SITE` | `xiaohongshu` |
 | Browser executor | `--browser-code-tool <path>` | `BROWSER_CODE_TOOL_BIN` | `browser-code-tool` |
-| ego executable | `--ego-browser <path>` | `EGO_BROWSER_BIN` | executor default |
-| ego profile | `--profile-id <id>` | `EGO_PROFILE_ID` | existing default profile |
+| Playwright CLI | `--playwright-cli <path>` | `PLAYWRIGHT_CLI_BIN` | `playwright-cli` |
+| Playwright session | `--playwright-session <name>` | `PLAYWRIGHT_CLI_SESSION` | `xhs` |
+| Chrome profile | `--chrome-profile <path>` | `XHSCLI_CHROME_PROFILE` | `$DSH_HOME/playwright/profiles/<site>` |
 
 Command-line options override environment variables. A `--browser-code-tool` or `BROWSER_CODE_TOOL_BIN` value ending in `.js`, `.mjs`, or `.cjs` is run with the current Node.js executable. Other values are launched as executables from `PATH` or by path.
 
-When an ego executable or profile is configured, `xhscli` passes the flags before the executor's `run` subcommand:
+`xhscli` always selects the execution-only `playwright-cli` runtime and passes the session and dedicated Chrome profile before the executor's `run` subcommand:
 
 ```text
-browser-code-tool --ego-browser <path> --profile-id <id> run <workflow.mjs> ...
+browser-code-tool --runtime playwright-cli --playwright-cli <path> \
+  --playwright-session xhs --chrome-profile <profile-dir> run <workflow.mjs> ...
 ```
 
 ## Store Format
@@ -226,6 +229,10 @@ xhscli run check-session --params '{}'
 xhscli run get-account-profile \
   --params '{"limit":{"notes":3}}'
 
+xhscli run authorize-session --version 1 \
+  --params '{}' \
+  --timeout-ms 180000
+
 xhscli run search-keyword-posts-comments --version 1 \
   --params '{"keyword":"周末去哪玩"}' \
   --timeout-ms 180000
@@ -261,7 +268,9 @@ xhscli run delete-note-draft --version 1 \
 
 If the executor reports `ok: false`, exits unsuccessfully despite reporting success, or reports `RUN_TIMEOUT`, `xhscli` returns a structured error envelope. `WORKFLOW_EXECUTION_FAILED` details preserve the resolved workflow identity, exit code, signal, executor result, downstream error, bounded/redacted logs, `logsTruncated`, and optional screenshot context. `EXECUTOR_TIMEOUT` includes timeout settings and bounded stdout/stderr previews when the parent had to terminate the process.
 
-Workflow business failures set `error.details.executorError.code` and a clear `error.details.executorError.message` that an agent can branch on without parsing prose. The saved read workflows use `AUTH_REQUIRED`, `CAPTCHA_REQUIRED`, `POST_NOT_FOUND`, `ACCOUNT_NOT_FOUND`, `INVALID_PROFILE_URL`, `DRAFT_STORAGE_UNAVAILABLE`, `DRAFT_READ_FAILED`, `PAGE_CHANGED`, and `UNAVAILABLE` for actionable browser states. `check-session` returns expected login, verification, account-mismatch, and unavailable states as a successful structured result instead of treating them as crashes.
+Workflow business failures set `error.details.executorError.code` and a clear `error.details.executorError.message` that an agent can branch on without parsing prose. The saved read workflows use `AUTH_REQUIRED`, `CAPTCHA_REQUIRED`, `POST_NOT_FOUND`, `ACCOUNT_NOT_FOUND`, `INVALID_PROFILE_URL`, `DRAFT_STORAGE_UNAVAILABLE`, `DRAFT_READ_FAILED`, `QR_CODE_UNAVAILABLE`, `PAGE_CHANGED`, and `UNAVAILABLE` for actionable browser states. `check-session` returns expected login, verification, account-mismatch, and unavailable states as a successful structured result instead of treating them as crashes.
+
+`authorize-session` uses the dedicated Playwright CLI Chrome profile and returns either `authorized:true` or `authorization_required` with `actionRequired:"scan_qr"`. When a QR is required it returns only the QR element's cropped PNG as `qrCode.dataUrl`; it never returns a full-page screenshot and never enters credentials. Keep the Playwright CLI session open after scanning, then rerun `authorize-session` to verify the creator session.
 
 `get-post-detail` requires both `postId` and `searchKeyword`. It finds that exact id in search results, opens it, verifies the selected id, and returns the same rich post schema as `search-keyword-posts-comments@1`, including complete uncapped media. When a result is stale or missing, the workflow fails with `POST_NOT_FOUND`; rerun `search-keyword-posts-comments` for a fresh id and keyword instead of substituting another post.
 
@@ -329,9 +338,16 @@ Never place credentials in workflow source, parameters, metadata, logs, or error
 
 ## Migration And Current Baseline
 
-The Harness store is intentionally kept to these nine distinct workflows at version 1: the five read workflows `check-session`, `search-keyword-posts-comments`, `get-post-detail`, `get-account-profile`, and `list-note-drafts`; and the four write workflows `delete-note-draft`, `save-note-draft`, `publish-note`, and `reply-to-comment`. Import or publish them with `xhscli save` using one complete ES module per workflow:
+The Harness store is intentionally kept to these ten distinct workflows at version 1: the six read workflows `authorize-session`, `check-session`, `search-keyword-posts-comments`, `get-post-detail`, `get-account-profile`, and `list-note-drafts`; and the four write workflows `delete-note-draft`, `save-note-draft`, `publish-note`, and `reply-to-comment`. Import or publish them with `xhscli save` using one complete ES module per workflow:
 
 ```sh
+xhscli save authorize-session \
+  --file /tmp/xhs-authorize-session.mjs \
+  --description "Open Xiaohongshu creator authorization in the persistent Playwright CLI Chrome profile, return only the cropped QR-code PNG when login is required, and report an authorized creator session without submitting credentials" \
+  --risk read \
+  --tag xiaohongshu --tag session --tag auth --tag qr \
+  --params-schema migrations/authorize-session.params.schema.json
+
 xhscli save check-session \
   --file /tmp/xhs-check-session.mjs \
   --description "Check Xiaohongshu session readiness, login or verification state, and optional expected account profile id" \
@@ -410,4 +426,4 @@ By default, the CLI stores data under `~/.dsh/browser-workflows/sites/xiaohongsh
 npm run check
 ```
 
-The suite uses Node's built-in test runner. It covers store isolation, append-only save, explicit in-place replace, atomic publication, cross-process locking, source syntax checks, manifest and hash integrity, JSON-only envelopes, all stable error categories and exit mappings, credential redaction, bounded executor failures, timeout handling, `--confirm-write` pre-executor gating, and the nine-workflow real Harness store and schema contracts.
+The suite uses Node's built-in test runner. It covers store isolation, append-only save, explicit in-place replace, atomic publication, cross-process locking, source syntax checks, manifest and hash integrity, JSON-only envelopes, all stable error categories and exit mappings, credential redaction, bounded executor failures, timeout handling, `--confirm-write` pre-executor gating, and the ten-workflow real Harness store and schema contracts.

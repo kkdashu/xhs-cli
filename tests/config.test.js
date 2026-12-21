@@ -12,8 +12,9 @@ test('runtime config defaults the store under DSH_HOME and honors overrides', ()
   assert.equal(defaults.storeRoot, resolve('/tmp/dsh/browser-workflows'))
   assert.equal(defaults.site, 'xiaohongshu')
   assert.equal(defaults.browserCodeTool, 'browser-code-tool')
-  assert.equal('egoBrowserPath' in defaults, false)
-  assert.equal('profileId' in defaults, false)
+  assert.equal(defaults.playwrightCli, 'playwright-cli')
+  assert.equal(defaults.playwrightSession, 'xhs')
+  assert.equal(defaults.chromeProfilePath, resolve('/tmp/dsh/playwright/profiles/xiaohongshu'))
 
   const homeDefault = resolveRuntimeConfig({
     cwd: '/tmp/project',
@@ -29,18 +30,21 @@ test('runtime config defaults the store under DSH_HOME and honors overrides', ()
       XHSCLI_STORE_ROOT: 'env-store',
       XHSCLI_SITE: 'env-site',
       BROWSER_CODE_TOOL_BIN: 'env-executor.mjs',
-      EGO_BROWSER_BIN: '/env/ego-browser',
-      EGO_PROFILE_ID: 'env-profile',
+      PLAYWRIGHT_CLI_BIN: '/env/playwright-cli',
+      PLAYWRIGHT_CLI_SESSION: 'env-session',
+      XHSCLI_CHROME_PROFILE: '/env/chrome-profile',
     },
     storeRoot: 'cli-store',
     site: 'cli-site',
     browserCodeTool: 'cli-executor.js',
-    egoBrowser: '/cli/ego-browser',
-    profileId: 'cli-profile',
+    playwrightCli: '/cli/playwright-cli',
+    playwrightSession: 'cli-session',
+    chromeProfile: '/cli/chrome-profile',
   })
   assert.equal(explicit.storeRoot, resolve('/tmp/project/cli-store'))
   assert.equal(explicit.site, 'cli-site')
   assert.equal(explicit.browserCodeTool, 'cli-executor.js')
-  assert.equal(explicit.egoBrowserPath, '/cli/ego-browser')
-  assert.equal(explicit.profileId, 'cli-profile')
+  assert.equal(explicit.playwrightCli, '/cli/playwright-cli')
+  assert.equal(explicit.playwrightSession, 'cli-session')
+  assert.equal(explicit.chromeProfilePath, '/cli/chrome-profile')
 })

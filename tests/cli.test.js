@@ -194,15 +194,17 @@ test('CLI returns one success envelope for save, list, versions, show, and run',
   assert.equal(shown.source, firstSource)
   assert.equal(shown.path, savedFirst.path)
 
-  const expectedEgoPath = '/opt/custom/ego-browser'
-  const expectedProfile = 'profile-7'
+  const expectedPlaywrightCli = '/opt/custom/playwright-cli'
+  const expectedSession = 'xhs-test'
+  const expectedProfilePath = '/tmp/xhs-chrome-profile'
   const rawParams = '{"mode":"probe","n":1}'
   const runResult = await runCli([
     'run', 'search-workflow',
     '--store-root', storeRoot,
     '--browser-code-tool', executorPath,
-    '--ego-browser', expectedEgoPath,
-    '--profile-id', expectedProfile,
+    '--playwright-cli', expectedPlaywrightCli,
+    '--playwright-session', expectedSession,
+    '--chrome-profile', expectedProfilePath,
     '--version', '1',
     '--params', rawParams,
     '--timeout-ms', '2500',
@@ -212,12 +214,14 @@ test('CLI returns one success envelope for save, list, versions, show, and run',
   assert.equal(executed.name, 'search-workflow')
   assert.equal(executed.version, 1)
   assert.equal(executed.sourceSha256, savedFirst.manifest.sourceSha256)
-  assert.deepEqual(executed.logs, ['fake executed', 'argc=10'])
+  assert.deepEqual(executed.logs, ['fake executed', 'argc=14'])
   assert.equal(executed.result.source, firstSource)
   assert.deepEqual(executed.result.params, { mode: 'probe', n: 1 })
   assert.deepEqual(executed.result.argv, [
-    '--ego-browser', expectedEgoPath,
-    '--profile-id', expectedProfile,
+    '--runtime', 'playwright-cli',
+    '--playwright-cli', expectedPlaywrightCli,
+    '--playwright-session', expectedSession,
+    '--chrome-profile', expectedProfilePath,
     'run', savedFirst.path,
     '--params', rawParams,
     '--timeout-ms', '2500',

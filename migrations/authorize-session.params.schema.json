@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false,
+  "description": "No parameters. The workflow opens the Xiaohongshu creator login in the configured Playwright CLI Chrome profile and returns only the cropped QR-code PNG when authorization is required."
+}

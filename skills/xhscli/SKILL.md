@@ -7,8 +7,9 @@ description: Use when discovering, inspecting, saving, replacing, versioning, or
 
 Use `xhscli` as the only interface to stored browser workflows. Do not invent workflow paths, edit files under `$DSH_HOME/browser-workflows`, or invoke `browser-code-tool` directly for a saved workflow.
 
-The current Harness store contains nine distinct Xiaohongshu workflows, each at version 1. Discover the live inventory with `xhscli list` rather than assuming a workflow or version exists:
+The current Harness store contains ten distinct Xiaohongshu workflows, each at version 1. Discover the live inventory with `xhscli list` rather than assuming a workflow or version exists:
 
+- **`authorize-session`** opens the Xiaohongshu creator login in the persistent Playwright CLI Chrome profile and verifies authorization. When login is required it returns `authorization_required`, `actionRequired: "scan_qr"`, and only the cropped QR element PNG in `qrCode.dataUrl`; it never returns a full-page screenshot or enters credentials. Send only the QR image to the owner, keep the Playwright CLI session open, then rerun `authorize-session` after scanning.
 - **`check-session`** checks readiness, login or verification state, and an optional expected profile id. Expected states such as `login_required`, `verification_required`, and `account_mismatch` are structured success results, not crashes.
 - **`search-keyword-posts-comments`** discovers and selects posts by keyword, returning complete uncapped media, metrics, comments, optional replies, and explicit limits.
 - **`get-post-detail`** reopens exactly one known post from its required `postId` and `searchKeyword`, verifies the selected post id, and returns the same rich post schema as search without substituting another post.
@@ -19,7 +20,7 @@ The current Harness store contains nine distinct Xiaohongshu workflows, each at 
 - **`publish-note`** immediately publishes one new image note from the same required note payload. `dryRun` defaults to `true`; `dryRun:false` has a public side effect and requires explicit approval plus `--confirm-write`. Do not use it for draft-only saves, edits, video, long-form content, or comments.
 - **`reply-to-comment`** replies once to one exact top-level comment or nested reply id from `get-post-detail`, using required `postId`, `searchKeyword`, `commentId`, and `replyText`. `dryRun` defaults to `true` and verifies the target without clicking or typing; `dryRun:false` has a public side effect and requires explicit approval plus `--confirm-write`. Do not use it for top-level comments, likes, discovery, or approximate targets.
 
-Choose the existing workflow matching the capability. Do not add aliases or duplicate a saved workflow under another name. The first five workflows declare `risk: "read"`; the last four declare `risk: "write"`.
+Choose the existing workflow matching the capability. Do not add aliases or duplicate a saved workflow under another name. The first six workflows declare `risk: "read"`; the last four declare `risk: "write"`.
 
 ## Output Contract
 
@@ -70,6 +71,10 @@ Run `xhscli run <name>` and pin a reviewed version with `--version N`. Supply pa
 ```sh
 xhscli run check-session --version 1 --params '{}'
 
+xhscli run authorize-session --version 1 \
+  --params '{}' \
+  --timeout-ms 180000
+
 xhscli run get-account-profile --version 1 \
   --params '{"limit":{"notes":3}}' \
   --timeout-ms 180000
@@ -113,10 +118,11 @@ For a `risk: "write"` workflow, `xhscli run` returns exit `8` and non-retryable 
 
 `dryRun:true` may run without approval because all four write workflows validate locally and inspect the exact real target without deleting, uploading, replying, saving, or publishing. `--confirm-write` does not replace workflow validation or post-action verification. For `delete-note-draft`, use the exact `draftId` and optional `kind` returned by `list-note-drafts`; `dryRun:false` is permanent for the current browser profile and returns success only after IndexedDB and the draft-box UI remain absent for five seconds. `DRAFT_DELETE_REAPPEARED` means another open creator editor is likely auto-saving the draft, so close conflicting tabs and obtain fresh approval rather than retrying blindly. For `save-note-draft`, Xiaohongshu stores image drafts in the current browser profile's IndexedDB, not on the server; return data has `draft.url: null` and states that limitation. For `reply-to-comment`, use the exact `commentId` returned by `get-post-detail`; when the target is missing, rerun `get-post-detail --version 1` with the same `postId` and `searchKeyword` before requesting fresh approval.
 
-When browser runtime configuration is needed, put global flags before the command:
+The browser runtime is Playwright CLI with a dedicated persistent Chrome profile. When browser runtime configuration is needed, put global flags before the command:
 
 ```sh
-xhscli --browser-code-tool <path> --ego-browser <path> --profile-id <id> run <name>
+xhscli --browser-code-tool <path> --playwright-cli <path> \
+  --playwright-session <name> --chrome-profile <dir> run <name>
 ```
 
 ## Handle Errors
@@ -133,15 +139,16 @@ Use the stable error contract and deterministic exit codes:
 
 For `WORKFLOW_EXECUTION_FAILED`, branch on `error.details.executorError.code` and read `error.details.executorError.message` directly. The read workflows emit actionable business codes:
 
-- `AUTH_REQUIRED`: log in through ego lite, then retry `get-post-detail`, `get-account-profile`, or the requested session action.
-- `CAPTCHA_REQUIRED`: complete the Xiaohongshu verification challenge in ego lite, then rerun the workflow.
+- `AUTH_REQUIRED`: run `authorize-session`, send only its QR image to the owner, keep the Playwright CLI Chrome session open, then retry the requested workflow after scanning.
+- `CAPTCHA_REQUIRED`: complete the Xiaohongshu verification challenge in the Playwright CLI Chrome session, then rerun the workflow.
 - `POST_NOT_FOUND`: rerun `search-keyword-posts-comments` for a fresh post id and keyword; never substitute another post.
 - `ACCOUNT_NOT_FOUND`: verify the Xiaohongshu profile URL or id before retrying `get-account-profile`.
 - `INVALID_PROFILE_URL`: pass only a Xiaohongshu profile URL or profile id, or omit `profileUrl` for the logged-in account.
-- `DRAFT_STORAGE_UNAVAILABLE`: the ego lite browser context does not expose IndexedDB enumeration; repair the browser runtime before retrying draft workflows.
-- `DRAFT_READ_FAILED`: inspect the bounded error message and ego lite storage state before rerunning `list-note-drafts`.
+- `DRAFT_STORAGE_UNAVAILABLE`: the Playwright CLI browser context does not expose IndexedDB enumeration; repair the browser runtime before retrying draft workflows.
+- `DRAFT_READ_FAILED`: inspect the bounded error message and Chrome profile storage state before rerunning `list-note-drafts`.
+- `QR_CODE_UNAVAILABLE`: the login page did not expose a scannable QR element or QR-mode switch; inspect the Playwright CLI Chrome page and retry `authorize-session`.
 - `PAGE_CHANGED`: the Xiaohongshu layout or selectors changed; repair the saved workflow before retrying.
-- `UNAVAILABLE`: Xiaohongshu could not be reached or resolved; check ego lite connectivity and retry.
+- `UNAVAILABLE`: Xiaohongshu could not be reached or resolved; check Playwright CLI Chrome connectivity and retry.
 
 The write workflows additionally emit `CREATOR_ACCESS_REQUIRED`, `DRAFT_NOT_FOUND`, `DRAFT_TARGET_AMBIGUOUS`, `DRAFT_DELETE_UNAVAILABLE`, `DRAFT_DELETE_FAILED`, `DRAFT_DELETE_REAPPEARED`, `MEDIA_REQUIRED`, `INVALID_MEDIA_PATH`, `DRAFT_SAVE_FAILED`, `PUBLISH_FAILED`, `COMMENT_NOT_FOUND`, and `REPLY_FAILED` in `error.details.executorError.code`. Correct the local file or page state named in the concise message. Never retry a failed or unverified write automatically when the response says it may have executed; inspect the account/thread first and obtain fresh owner approval before another attempt.
 
