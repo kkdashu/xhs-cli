@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "keyword": {
+      "type": "string",
+      "description": "Xiaohongshu search keyword; the workflow defaults to 周末去哪玩 when omitted."
+    }
+  },
+  "additionalProperties": true
+}
