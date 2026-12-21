@@ -241,3 +241,103 @@ test('CLI covers save, list, versions, show, run, params, and executor failures'
   assert.match(humanList.stdout, /search-workflow\s+v2\s+write/)
   assert.equal(await readFile(savedFirst.path, 'utf8'), firstSource)
 })
+
+test('CLI replace updates only the requested version while save remains append-only', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'xhscli-cli-replace-test-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+
+  const storeRoot = join(directory, 'store')
+  const firstPath = join(directory, 'first.mjs')
+  const secondPath = join(directory, 'second.mjs')
+  const replacementPath = join(directory, 'replacement.mjs')
+  const thirdPath = join(directory, 'third.mjs')
+  const schemaPath = join(directory, 'replace.schema.json')
+  const firstSource = `export default async function run() {\n  return 'first'\n}\n`
+  const secondSource = `export default async function run() {\n  return 'second'\n}\n`
+  const replacementSource = `export default async function run() {\n  return 'replacement'\n}\n`
+  const thirdSource = `export default async function run() {\n  return 'third'\n}\n`
+  const replacementSchema = {
+    type: 'object',
+    properties: { keyword: { type: 'string' }, commentLimit: { type: 'integer' } },
+  }
+  await writeFile(firstPath, firstSource)
+  await writeFile(secondPath, secondSource)
+  await writeFile(replacementPath, replacementSource)
+  await writeFile(thirdPath, thirdSource)
+  await writeFile(schemaPath, `${JSON.stringify(replacementSchema, null, 2)}\n`)
+
+  const savedOne = parseJsonResult(await runCli([
+    'save', 'iterated-cli', '--store-root', storeRoot, '--file', firstPath, '--json',
+  ]))
+  const savedTwo = parseJsonResult(await runCli([
+    'save', 'iterated-cli', '--store-root', storeRoot, '--file', secondPath, '--json',
+  ]))
+  assert.equal(savedOne.version, 1)
+  assert.equal(savedTwo.version, 2)
+
+  const replaceResult = await runCli([
+    'replace', 'iterated-cli',
+    '--store-root', storeRoot,
+    '--version', '1',
+    '--file', replacementPath,
+    '--description', 'Explicit development replacement',
+    '--risk', 'write',
+    '--tag', 'iterated',
+    '--tag', 'iterated',
+    '--params-schema', schemaPath,
+    '--json',
+  ])
+  assert.equal(replaceResult.code, 0, replaceResult.stderr)
+  const replaced = parseJsonResult(replaceResult)
+  assert.equal(replaced.ok, true)
+  assert.equal(replaced.version, 1)
+  assert.equal(replaced.manifest.description, 'Explicit development replacement')
+  assert.equal(replaced.manifest.risk, 'write')
+  assert.deepEqual(replaced.manifest.tags, ['iterated'])
+  assert.deepEqual(replaced.manifest.paramsSchema, replacementSchema)
+  assert.equal(replaced.manifest.sourceBytes, Buffer.byteLength(replacementSource))
+
+  const shownFirst = parseJsonResult(await runCli([
+    'show', 'iterated-cli', '--store-root', storeRoot, '--version', '1', '--json',
+  ]))
+  const shownSecond = parseJsonResult(await runCli([
+    'show', 'iterated-cli', '--store-root', storeRoot, '--version', '2', '--json',
+  ]))
+  assert.equal(shownFirst.source, replacementSource)
+  assert.equal(shownFirst.manifest.sourceSha256, replaced.manifest.sourceSha256)
+  assert.equal(shownSecond.source, secondSource)
+  assert.equal(shownSecond.manifest.createdAt, savedTwo.manifest.createdAt)
+
+  const versionsAfterReplace = parseJsonResult(await runCli([
+    'versions', 'iterated-cli', '--store-root', storeRoot, '--json',
+  ]))
+  assert.deepEqual(versionsAfterReplace.versions.map(manifest => manifest.version), [1, 2])
+
+  const savedThree = parseJsonResult(await runCli([
+    'save', 'iterated-cli', '--store-root', storeRoot, '--file', thirdPath, '--json',
+  ]))
+  assert.equal(savedThree.version, 3)
+  const versionsAfterSave = parseJsonResult(await runCli([
+    'versions', 'iterated-cli', '--store-root', storeRoot, '--json',
+  ]))
+  assert.deepEqual(versionsAfterSave.versions.map(manifest => manifest.version), [1, 2, 3])
+
+  const missingVersionResult = await runCli([
+    'replace', 'iterated-cli',
+    '--store-root', storeRoot,
+    '--version', '9',
+    '--file', replacementPath,
+    '--json',
+  ])
+  assert.equal(missingVersionResult.code, 1)
+  assert.equal(parseJsonResult(missingVersionResult).error.code, 'VERSION_NOT_FOUND')
+
+  const missingVersionOptionResult = await runCli([
+    'replace', 'iterated-cli',
+    '--store-root', storeRoot,
+    '--file', replacementPath,
+    '--json',
+  ])
+  assert.equal(missingVersionOptionResult.code, 1)
+  assert.equal(parseJsonResult(missingVersionOptionResult).error.code, 'INVALID_ARGUMENT')
+})

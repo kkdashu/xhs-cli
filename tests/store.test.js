@@ -69,7 +69,7 @@ test('store roots and site namespaces are isolated', async t => {
   assert.match(await xhs.workflowPath('shared-name', 1), /\/sites\/xiaohongshu\/workflows\/shared-name\//)
 })
 
-test('workflow names and versions are validated and allocations are immutable', async t => {
+test('workflow names and versions are validated and save allocations are append-only', async t => {
   const root = await makeTempDirectory(t)
   const manager = new WorkflowManager({ storeRoot: root, site: 'xiaohongshu' })
 
@@ -92,6 +92,7 @@ test('workflow names and versions are validated and allocations are immutable', 
 
   assert.equal(first.version, 1)
   assert.equal(second.version, 2)
+  assert.equal(second.version, 2)
   assert.deepEqual(first.manifest.tags, ['search', 'comments'])
   assert.equal((await manager.show('search-notes')).version, 2)
   assert.equal((await manager.show('search-notes', { version: 1 })).source, source('first'))
@@ -104,6 +105,7 @@ test('workflow names and versions are validated and allocations are immutable', 
   assert.throws(() => parseVersion('1.5'), error => error.code === 'INVALID_VERSION')
   await assert.rejects(() => manager.show('search-notes', { version: 3 }), error => error.code === 'VERSION_NOT_FOUND')
   await assert.rejects(() => manager.save('search-notes', { source: source('x'), risk: 'admin' }), error => error.code === 'INVALID_RISK')
+  await assert.rejects(() => manager.save('search-notes', { source: source('x'), risk: null }), error => error.code === 'INVALID_RISK')
   await assert.rejects(() => manager.save('search-notes', { source: source('x'), tags: [''] }), error => error.code === 'INVALID_TAGS')
 })
 
@@ -175,6 +177,112 @@ test('syntax-invalid workflow modules are rejected before publication', async t 
     error => error.code === 'INVALID_SOURCE',
   )
   assert.equal((await manager.list()).workflows.length, 0)
+})
+
+test('replace updates one existing version in place while save stays append-only', async t => {
+  const root = await makeTempDirectory(t)
+  const manager = new WorkflowManager({ storeRoot: root, site: 'xiaohongshu' })
+  const paramsSchema = {
+    type: 'object',
+    properties: { keyword: { type: 'string' } },
+  }
+
+  const first = await manager.save('iterated-workflow', {
+    source: source('first'),
+    description: 'First version',
+    risk: 'read',
+    tags: ['original'],
+    paramsSchema,
+  })
+  const second = await manager.save('iterated-workflow', {
+    source: source('second'),
+    description: 'Second version',
+    risk: 'read',
+    tags: ['second'],
+  })
+  const originalSecond = await manager.show('iterated-workflow', { version: 2 })
+  const originalMetadata = JSON.parse(await readFile(manager.metadataPath('iterated-workflow'), 'utf8'))
+  await new Promise(resolve => setTimeout(resolve, 5))
+
+  const replacementSource = source('first-replaced')
+  const replacementSchema = {
+    type: 'object',
+    properties: { keyword: { type: 'string' }, commentLimit: { type: 'integer' } },
+  }
+  const replaced = await manager.replace('iterated-workflow', {
+    version: 1,
+    source: replacementSource,
+    description: 'Replaced first version',
+    risk: 'write',
+    tags: ['replacement', 'replacement'],
+    paramsSchema: replacementSchema,
+  })
+
+  assert.equal(replaced.version, 1)
+  assert.equal(replaced.manifest.sourceSha256, digest(replacementSource))
+  assert.equal(replaced.manifest.sourceBytes, Buffer.byteLength(replacementSource))
+  assert.equal(replaced.manifest.createdAt, first.manifest.createdAt)
+  assert.equal(replaced.manifest.description, 'Replaced first version')
+  assert.equal(replaced.manifest.risk, 'write')
+  assert.deepEqual(replaced.manifest.tags, ['replacement'])
+  assert.deepEqual(replaced.manifest.paramsSchema, replacementSchema)
+
+  const replacedFirst = await manager.show('iterated-workflow', { version: 1 })
+  const unchangedSecond = await manager.show('iterated-workflow', { version: 2 })
+  assert.equal(replacedFirst.source, replacementSource)
+  assert.equal(replacedFirst.manifest.updatedAt, replaced.manifest.updatedAt)
+  assert.equal(unchangedSecond.source, source('second'))
+  assert.deepEqual(unchangedSecond.manifest, originalSecond.manifest)
+
+  const metadataAfterReplace = JSON.parse(await readFile(manager.metadataPath('iterated-workflow'), 'utf8'))
+  assert.equal(metadataAfterReplace.latestVersion, 2)
+  assert.deepEqual(metadataAfterReplace.versions, [1, 2])
+  assert.equal(metadataAfterReplace.createdAt, originalMetadata.createdAt)
+  assert.equal(metadataAfterReplace.updatedAt, replaced.manifest.updatedAt)
+  assert.notEqual(metadataAfterReplace.updatedAt, originalMetadata.updatedAt)
+
+  await new Promise(resolve => setTimeout(resolve, 5))
+  const preserved = await manager.replace('iterated-workflow', {
+    version: 1,
+    source: source('first-replaced-again'),
+  })
+  assert.equal(preserved.manifest.description, 'Replaced first version')
+  assert.equal(preserved.manifest.risk, 'write')
+  assert.deepEqual(preserved.manifest.tags, ['replacement'])
+  assert.deepEqual(preserved.manifest.paramsSchema, replacementSchema)
+
+  const third = await manager.save('iterated-workflow', {
+    source: source('third'),
+    description: 'Third version',
+  })
+  assert.equal(third.version, 3)
+  assert.deepEqual((await manager.versions('iterated-workflow')).map(manifest => manifest.version), [1, 2, 3])
+  assert.equal((await manager.show('iterated-workflow', { version: 2 })).source, source('second'))
+
+  await assert.rejects(
+    () => manager.replace('iterated-workflow', { version: 4, source: source('missing') }),
+    error => error.code === 'VERSION_NOT_FOUND',
+  )
+  await assert.rejects(
+    () => manager.replace('missing-workflow', { version: 1, source: source('missing') }),
+    error => error.code === 'WORKFLOW_NOT_FOUND',
+  )
+  await assert.rejects(
+    () => manager.replace('iterated-workflow', { version: 1, source: 'export default function run( {' }),
+    error => error.code === 'INVALID_SOURCE',
+  )
+  assert.equal((await manager.show('iterated-workflow', { version: 1 })).source, source('first-replaced-again'))
+
+  const secondManifestPath = manager.manifestPath('iterated-workflow', 2)
+  const secondManifest = JSON.parse(await readFile(secondManifestPath, 'utf8'))
+  await writeFile(secondManifestPath, `${JSON.stringify({ ...secondManifest, sourceBytes: 0 }, null, 2)}\n`)
+  await assert.rejects(
+    () => manager.replace('iterated-workflow', { version: 2, source: source('cannot-replace-corrupt') }),
+    error => error.code === 'MANIFEST_INVALID',
+  )
+
+  const versionEntries = await readdir(join(manager.workflowDirectory('iterated-workflow'), 'versions'))
+  assert.equal(versionEntries.some(entry => entry.startsWith('.tmp-') || entry.startsWith('.bak-')), false)
 })
 
 test('cross-process lock serializes concurrent version allocation', async t => {

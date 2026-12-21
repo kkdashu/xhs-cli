@@ -58,7 +58,7 @@ function normalizeDescription(value) {
 }
 
 function normalizeRisk(value) {
-  const risk = value ?? 'read'
+  const risk = value === undefined ? 'read' : value
   if (!RISKS.has(risk)) {
     throw new XhscliError('INVALID_RISK', 'risk must be either "read" or "write"')
   }
@@ -102,6 +102,17 @@ async function validateModuleSyntax(source) {
   } finally {
     await rm(temporaryDirectory, { recursive: true, force: true })
   }
+}
+
+function normalizeSource(input) {
+  const source = toSourceBuffer(input.source)
+  if (source.byteLength === 0) {
+    throw new XhscliError('INVALID_SOURCE', 'workflow source must not be empty')
+  }
+  if (source.byteLength > MAX_SOURCE_BYTES) {
+    throw new XhscliError('SOURCE_TOO_LARGE', `workflow source exceeds the ${MAX_SOURCE_BYTES} byte limit`)
+  }
+  return source
 }
 
 export class WorkflowManager {
@@ -227,6 +238,9 @@ export class WorkflowManager {
     }
     try {
       assertIsoTimestamp(manifest.createdAt, 'manifest.createdAt')
+      if (Object.hasOwn(manifest, 'updatedAt')) {
+        assertIsoTimestamp(manifest.updatedAt, 'manifest.updatedAt')
+      }
     } catch (error) {
       throw manifestError(error.message, { cause: error })
     }
@@ -303,13 +317,7 @@ export class WorkflowManager {
       throw new XhscliError('INVALID_INPUT', 'save input must be an object')
     }
 
-    const source = toSourceBuffer(input.source)
-    if (source.byteLength === 0) {
-      throw new XhscliError('INVALID_SOURCE', 'workflow source must not be empty')
-    }
-    if (source.byteLength > MAX_SOURCE_BYTES) {
-      throw new XhscliError('SOURCE_TOO_LARGE', `workflow source exceeds the ${MAX_SOURCE_BYTES} byte limit`)
-    }
+    const source = normalizeSource(input)
     const description = normalizeDescription(input.description)
     const risk = normalizeRisk(input.risk)
     const tags = normalizeTags(input.tags ?? [])
@@ -376,6 +384,99 @@ export class WorkflowManager {
         updatedAt: timestamp,
       }
       await atomicWriteFile(this.metadataPath(workflowName), serializeJson(nextMetadata))
+
+      return {
+        site: this.site,
+        name: workflowName,
+        version,
+        manifest,
+        path: this.workflowPath(workflowName, version),
+        manifestPath: this.manifestPath(workflowName, version),
+      }
+    })
+  }
+
+  async replace(name, input) {
+    const workflowName = assertSafeSlug(name, 'workflow name')
+    if (!isPlainObject(input)) {
+      throw new XhscliError('INVALID_INPUT', 'replace input must be an object')
+    }
+    if (!Object.hasOwn(input, 'version')) {
+      throw new XhscliError('INVALID_VERSION', 'replace requires an explicit version')
+    }
+
+    const version = parseVersion(input.version, 'version')
+    const source = normalizeSource(input)
+    const description = input.description === undefined ? undefined : normalizeDescription(input.description)
+    const risk = input.risk === undefined ? undefined : normalizeRisk(input.risk)
+    const tags = input.tags === undefined ? undefined : normalizeTags(input.tags)
+    const paramsSchema = input.paramsSchema === undefined ? undefined : normalizeParamsSchema(input.paramsSchema)
+    await validateModuleSyntax(source)
+
+    const lockPath = join(this.locksDirectory, `${workflowName}.lock`)
+    return await withFileLock(lockPath, async () => {
+      const metadata = await this.readMetadata(workflowName)
+      if (!metadata.versions.includes(version)) {
+        throw new XhscliError('VERSION_NOT_FOUND', `Workflow "${workflowName}" does not have version ${version}`)
+      }
+      const existing = await this.readVersion(workflowName, version)
+      const timestamp = new Date().toISOString()
+      const nextParamsSchema = paramsSchema === undefined ? existing.manifest.paramsSchema : paramsSchema
+      const manifest = {
+        schemaVersion: SCHEMA_VERSION,
+        site: this.site,
+        name: workflowName,
+        version,
+        description: description === undefined ? existing.manifest.description : description,
+        risk: risk === undefined ? existing.manifest.risk : risk,
+        tags: tags === undefined ? existing.manifest.tags : tags,
+        ...(nextParamsSchema === undefined ? {} : { paramsSchema: nextParamsSchema }),
+        sourceSha256: sha256(source),
+        sourceBytes: source.byteLength,
+        createdAt: existing.manifest.createdAt,
+        updatedAt: timestamp,
+      }
+      const nextMetadata = { ...metadata, updatedAt: timestamp }
+
+      const versionsDirectory = join(this.workflowDirectory(workflowName), 'versions')
+      const finalDirectory = this.versionDirectory(workflowName, version)
+      const stagingDirectory = join(versionsDirectory, `.tmp-replace-${version}-${randomUUID()}`)
+      const backupDirectory = join(versionsDirectory, `.bak-replace-${version}-${randomUUID()}`)
+      let movedExisting = false
+      let published = false
+      let metadataCommitted = false
+      try {
+        await mkdir(stagingDirectory, { mode: 0o700 })
+        await writeFileDurably(join(stagingDirectory, 'workflow.mjs'), source)
+        await writeFileDurably(join(stagingDirectory, 'manifest.json'), serializeJson(manifest))
+        await syncDirectory(stagingDirectory)
+
+        await rename(finalDirectory, backupDirectory)
+        movedExisting = true
+        await syncDirectory(versionsDirectory)
+        await rename(stagingDirectory, finalDirectory)
+        published = true
+        await syncDirectory(versionsDirectory)
+
+        await atomicWriteFile(this.metadataPath(workflowName), serializeJson(nextMetadata))
+        metadataCommitted = true
+      } catch (error) {
+        if (published) {
+          await rm(finalDirectory, { recursive: true, force: true }).catch(() => undefined)
+        }
+        if (movedExisting) {
+          await rename(backupDirectory, finalDirectory).catch(() => undefined)
+        }
+        if (!metadataCommitted) {
+          await atomicWriteFile(this.metadataPath(workflowName), serializeJson(metadata)).catch(() => undefined)
+        }
+        await syncDirectory(versionsDirectory).catch(() => undefined)
+        await rm(stagingDirectory, { recursive: true, force: true }).catch(() => undefined)
+        throw error
+      }
+
+      await rm(backupDirectory, { recursive: true, force: true }).catch(() => undefined)
+      await syncDirectory(versionsDirectory).catch(() => undefined)
 
       return {
         site: this.site,

@@ -22,6 +22,7 @@ const COMMAND_OPTIONS = {
   versions: [],
   show: ['version'],
   save: ['file', 'description', 'risk', 'tag', 'params-schema'],
+  replace: ['version', 'file', 'description', 'risk', 'tag', 'params-schema'],
   run: ['version', 'params', 'params-file', 'timeout-ms'],
   help: [],
 }
@@ -52,13 +53,19 @@ Usage:
   xhscli [global options] versions <name> [--json]
   xhscli [global options] show <name> [--version N] [--json]
   xhscli [global options] save <name> --file <script.mjs> [options]
+  xhscli [global options] replace <name> --version N --file <script.mjs> [options]
   xhscli [global options] run <name> [--version N] [--params <json> | --params-file <file>] [--timeout-ms <ms>] [--json]
 
-Save options:
+Save and replace options:
   --description <text>       Version description
-  --risk <read|write>        Declared side-effect risk (default: read)
+  --risk <read|write>        Declared side-effect risk (save default: read)
   --tag <tag>                Repeat to attach tags
   --params-schema <file>     JSON Schema for workflow params
+
+Replace:
+  Updates --version N from one replacement ES module and preserves its number.
+  Omitted metadata options preserve existing description, risk, tags, and schema.
+  This is an explicit development-time escape hatch; save remains append-only.
 
 Global options:
   --store-root <path>        Store root (default: $DSH_HOME/browser-workflows)
@@ -120,6 +127,23 @@ async function readBufferFile(path, label) {
   }
 }
 
+async function readWorkflowInput(values) {
+  if (values.file === undefined) {
+    throw new XhscliError('INVALID_ARGUMENT', '--file <script.mjs> is required')
+  }
+  const source = await readBufferFile(values.file, 'workflow source')
+  let paramsSchema
+  if (values['params-schema'] !== undefined) {
+    const schemaText = await readUtf8File(values['params-schema'], 'params schema')
+    paramsSchema = parseJsonText(
+      schemaText,
+      'INVALID_PARAMS_SCHEMA',
+      `params schema ${values['params-schema']}`,
+    )
+  }
+  return { source, paramsSchema }
+}
+
 function parseCommand(argv) {
   let parsed
   try {
@@ -149,7 +173,7 @@ function parseCommand(argv) {
   const expectedMaximum = isHelp ? 2 : command === 'list' ? 1 : 2
   const expectedMinimum = isHelp
     ? 0
-    : command === 'save' || command === 'versions' || command === 'show' || command === 'run'
+    : command === 'save' || command === 'replace' || command === 'versions' || command === 'show' || command === 'run'
       ? 2
       : 1
   if (positionals.length < expectedMinimum || positionals.length > expectedMaximum) {
@@ -293,15 +317,7 @@ async function dispatch(parsed) {
   }
 
   if (command === 'save') {
-    if (values.file === undefined) {
-      throw new XhscliError('INVALID_ARGUMENT', 'save requires --file <script.mjs>')
-    }
-    const source = await readBufferFile(values.file, 'workflow source')
-    let paramsSchema
-    if (values['params-schema'] !== undefined) {
-      const schemaText = await readUtf8File(values['params-schema'], 'params schema')
-      paramsSchema = parseJsonText(schemaText, 'INVALID_PARAMS_SCHEMA', `params schema ${values['params-schema']}`)
-    }
+    const { source, paramsSchema } = await readWorkflowInput(values)
     const saved = await manager.save(name, {
       source,
       description: values.description,
@@ -320,6 +336,35 @@ async function dispatch(parsed) {
       })
     } else {
       process.stdout.write(`Saved ${saved.site}/${saved.name} as v${saved.version}\n${saved.path}\n`)
+    }
+    return 0
+  }
+
+  if (command === 'replace') {
+    if (values.version === undefined) {
+      throw new XhscliError('INVALID_ARGUMENT', 'replace requires --version <N>')
+    }
+    const version = parseVersion(values.version)
+    const { source, paramsSchema } = await readWorkflowInput(values)
+    const replaced = await manager.replace(name, {
+      version,
+      source,
+      description: values.description,
+      risk: values.risk,
+      tags: values.tag,
+      paramsSchema,
+    })
+    if (json) {
+      printJson({
+        ok: true,
+        site: replaced.site,
+        name: replaced.name,
+        version: replaced.version,
+        manifest: replaced.manifest,
+        path: replaced.path,
+      })
+    } else {
+      process.stdout.write(`Replaced ${replaced.site}/${replaced.name} at v${replaced.version}\n${replaced.path}\n`)
     }
     return 0
   }

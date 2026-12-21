@@ -5,6 +5,18 @@
     "keyword": {
       "type": "string",
       "description": "Xiaohongshu search keyword; the workflow defaults to 周末去哪玩 when omitted."
+    },
+    "commentLimit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 30,
+      "default": 10,
+      "description": "Maximum number of top-level comments to return per post."
+    },
+    "expandReplies": {
+      "type": "boolean",
+      "default": true,
+      "description": "Expand visible reply controls and return loaded replies for each selected comment."
     }
   },
   "additionalProperties": true
