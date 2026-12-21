@@ -9,15 +9,18 @@ test('search workflow params schema documents normalized limits and caps', async
   const limit = schema.properties.limit
 
   assert.equal(limit.type, 'object')
-  assert.deepEqual(limit.default, { posts: 5, comments: 10, replies: 20, media: 20 })
+  assert.deepEqual(limit.default, { posts: 5, comments: 10, replies: 20 })
   assert.deepEqual(
     Object.fromEntries(Object.entries(limit.properties).map(([key, value]) => [key, value.default])),
-    { posts: 5, comments: 10, replies: 20, media: 20 },
+    { posts: 5, comments: 10, replies: 20 },
   )
   assert.deepEqual(
     Object.fromEntries(Object.entries(limit.properties).map(([key, value]) => [key, value.maximum])),
-    { posts: 10, comments: 30, replies: 50, media: 40 },
+    { posts: 10, comments: 30, replies: 50 },
   )
+  assert.equal(limit.additionalProperties, false)
+  assert.equal(Object.hasOwn(limit.properties, 'media'), false)
+  assert.equal(Object.hasOwn(limit.default, 'media'), false)
   for (const definition of Object.values(limit.properties)) {
     assert.equal(definition.type, 'integer')
     assert.equal(definition.minimum, 1)

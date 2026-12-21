@@ -180,9 +180,9 @@ xhscli save search-keyword-posts-comments \
   --json
 ```
 
-The first source has SHA-256 `cceecbbe1d9469d48a812d97c700955612424e41c987ec4c199ad3ab7649f2e6` and is stored byte-for-byte unchanged. The second is optional when its `/tmp` source exists; its schema documents the optional `keyword`, `expandReplies`, and `limit` parameters, with normalized `limit` defaults `{posts: 5, comments: 10, replies: 20, media: 20}` and caps `{posts: 10, comments: 30, replies: 50, media: 40}`, plus the workflow's `周末去哪玩` default.
+The first source has SHA-256 `cceecbbe1d9469d48a812d97c700955612424e41c987ec4c199ad3ab7649f2e6` and is stored byte-for-byte unchanged. The second is optional when its `/tmp` source exists; its schema documents the optional `keyword`, `expandReplies`, and `limit` parameters, with normalized `limit` defaults `{posts: 5, comments: 10, replies: 20}` and caps `{posts: 10, comments: 30, replies: 50}`, plus the workflow's `周末去哪玩` default. `limit.media` is intentionally absent and rejected by the schema because media is never capped.
 
-Each limited collection reports its effective limit, returned count, known total or displayed count, and truncation flag. Reply expansion completeness is reported separately from reply limit truncation so a fully expanded comment can still have a deliberately capped reply array.
+Posts, top-level comments, and replies are the only limited collections and each reports its effective limit, returned count, known total or displayed count, and truncation flag. Every selected post returns its complete media collection: `media.returned` equals `media.total`, `media.truncated` is `false`, and no `media.limit` field is emitted. Each media item includes an absolute full URL, index, type (`image`, `video`, or `live-photo`), media ID, poster and thumbnail URLs when exposed, width, height, duration when available, and the live-photo flag, with `null` for genuinely absent metadata. Reply expansion completeness is reported separately from reply limit truncation so a fully expanded comment can still have a deliberately capped reply array.
 
 An explicitly authorized development iteration of an existing baseline can be applied in place with `xhscli replace <name> --version N --file <script.mjs> --json`; this preserves the version number instead of creating a new one.
 
