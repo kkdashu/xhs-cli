@@ -1,5 +1,7 @@
 # xhs-cli
 
+[![Check](https://github.com/kkdashu/xhs-cli/actions/workflows/check.yml/badge.svg)](https://github.com/kkdashu/xhs-cli/actions/workflows/check.yml)
+
 `xhs-cli` provides the `xhs` command, an agent-first workflow manager and CLI for versioned Xiaohongshu browser automations owned by DeepSeek Harness. The CLI has one operating mode: every command except `help`, `--help`, and `--version` emits exactly one canonical JSON document on stdout, for both success and failure.
 
 The real Harness store contains twelve distinct Xiaohongshu workflows, each at version 1: seven read-only workflows and five explicitly approved write workflows. Run `xhs list` to discover the live inventory instead of assuming a name or version exists:

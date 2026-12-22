@@ -1,7 +1,24 @@
 {
   "name": "xhs-cli",
   "version": "0.1.0",
-  "description": "Versioned browser workflow manager and CLI for DeepSeek Harness",
+  "description": "Versioned Xiaohongshu browser workflow manager and agent-first xhs CLI",
+  "keywords": [
+    "xiaohongshu",
+    "xhs",
+    "workflow",
+    "automation",
+    "playwright",
+    "deepseek-harness"
+  ],
+  "homepage": "https://github.com/kkdashu/xhs-cli#readme",
+  "bugs": {
+    "url": "https://github.com/kkdashu/xhs-cli/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kkdashu/xhs-cli.git"
+  },
+  "author": "kkdashu",
   "type": "module",
   "license": "MIT",
   "bin": {
