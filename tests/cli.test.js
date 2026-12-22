@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 
-const cliPath = resolve('bin/xhscli.js')
+const cliPath = resolve('bin/xhs.js')
 const SUCCESS_KEYS = ['ok', 'command', 'site', 'data', 'warnings']
 const ERROR_KEYS = ['ok', 'command', 'site', 'error']
 const ERROR_OBJECT_KEYS = ['code', 'message', 'stage', 'retryable', 'hint', 'details']
@@ -115,7 +115,7 @@ process.stdout.write(JSON.stringify({
 `
 
 test('CLI returns one success envelope for save, list, versions, show, and run', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'xhscli-cli-test-'))
+  const directory = await mkdtemp(join(tmpdir(), 'xhs-cli-test-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
 
   const storeRoot = join(directory, 'store')
@@ -258,7 +258,7 @@ test('CLI returns one success envelope for save, list, versions, show, and run',
 })
 
 test('CLI preserves executor failures as redacted bounded error context', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'xhscli-cli-executor-errors-'))
+  const directory = await mkdtemp(join(tmpdir(), 'xhs-cli-executor-errors-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
 
   const storeRoot = join(directory, 'store')
@@ -315,7 +315,7 @@ test('CLI preserves executor failures as redacted bounded error context', async 
 })
 
 test('CLI replace updates only the requested version while save remains append-only', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'xhscli-cli-replace-test-'))
+  const directory = await mkdtemp(join(tmpdir(), 'xhs-cli-replace-test-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
 
   const storeRoot = join(directory, 'store')

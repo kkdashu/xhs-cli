@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { executeWorkflow } from './browser-executor.js'
 import { resolveRuntimeConfig } from './config.js'
 import {
-  XhscliError,
+  XhsError,
   createErrorEnvelope,
   createSuccessEnvelope,
   errorMessage,
@@ -75,17 +75,17 @@ const OPTIONS_WITH_VALUES = new Set([
   'timeout-ms',
 ])
 
-const HELP_TEXT = `xhscli - versioned browser workflows for DeepSeek Harness
+const HELP_TEXT = `xhs - versioned browser workflows for DeepSeek Harness
 
 Usage:
-  xhscli [global options] list
-  xhscli [global options] versions <name>
-  xhscli [global options] show <name> [--version N]
-  xhscli [global options] save <name> --file <script.mjs> [options]
-  xhscli [global options] replace <name> --version N --file <script.mjs> [options]
-  xhscli [global options] run <name> [--version N] [--params <json> | --params-file <file>] [--timeout-ms <ms>] [--confirm-write]
-  xhscli --help
-  xhscli --version
+  xhs [global options] list
+  xhs [global options] versions <name>
+  xhs [global options] show <name> [--version N]
+  xhs [global options] save <name> --file <script.mjs> [options]
+  xhs [global options] replace <name> --version N --file <script.mjs> [options]
+  xhs [global options] run <name> [--version N] [--params <json> | --params-file <file>] [--timeout-ms <ms>] [--confirm-write]
+  xhs --help
+  xhs --version
 
 Save and replace options:
   --description <text>       Version description
@@ -115,12 +115,12 @@ Global options:
 
 Environment:
   DSH_HOME                   Defaults to ~/.dsh
-  XHSCLI_STORE_ROOT          Overrides the default store root
-  XHSCLI_SITE                Overrides the default site
+  XHS_STORE_ROOT             Overrides the default store root
+  XHS_SITE                   Overrides the default site
   BROWSER_CODE_TOOL_BIN      Defaults to browser-code-tool
   PLAYWRIGHT_CLI_BIN         Defaults to playwright-cli
   PLAYWRIGHT_CLI_SESSION     Persistent session name, defaults to xhs
-  XHSCLI_CHROME_PROFILE      Overrides the dedicated Chrome profile directory
+  XHS_CHROME_PROFILE         Overrides the dedicated Chrome profile directory
 
 Output contract:
   Every command except help and --version writes exactly one JSON document to stdout.
@@ -149,14 +149,14 @@ function inputValue(value) {
 
 function parsePositiveInteger(value, label, stage = 'validate_input') {
   if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) {
-    throw new XhscliError('INVALID_PARAMS', `${label} must be a positive integer`, {
+    throw new XhsError('INVALID_PARAMS', `${label} must be a positive integer`, {
       stage,
       details: { field: label, value: inputValue(value), reason: 'positive_integer_required' },
     })
   }
   const parsed = Number(value)
   if (!Number.isSafeInteger(parsed)) {
-    throw new XhscliError('INVALID_PARAMS', `${label} is outside the safe integer range`, {
+    throw new XhsError('INVALID_PARAMS', `${label} is outside the safe integer range`, {
       stage,
       details: { field: label, value: inputValue(value), reason: 'safe_integer_required' },
     })
@@ -171,7 +171,7 @@ function parseJsonText(text, label, details = {}) {
     const parseMessage = errorMessage(error)
     const positionMatch = parseMessage.match(/position\s+(\d+)/i)
     const lineMatch = parseMessage.match(/line\s+(\d+)\s+column\s+(\d+)/i)
-    throw new XhscliError('INVALID_PARAMS', `${label} is not valid JSON`, {
+    throw new XhsError('INVALID_PARAMS', `${label} is not valid JSON`, {
       cause: error,
       stage: details.stage ?? 'validate_params',
       details: {
@@ -192,7 +192,7 @@ async function readUtf8File(path, label, option, code = 'USAGE_ERROR') {
   try {
     return await readFile(resolvedPath, 'utf8')
   } catch (error) {
-    throw new XhscliError(code, `Could not read ${label}`, {
+    throw new XhsError(code, `Could not read ${label}`, {
       cause: error,
       details: {
         option,
@@ -209,7 +209,7 @@ async function readBufferFile(path, label, option) {
   try {
     return await readFile(resolvedPath)
   } catch (error) {
-    throw new XhscliError('USAGE_ERROR', `Could not read ${label}`, {
+    throw new XhsError('USAGE_ERROR', `Could not read ${label}`, {
       cause: error,
       details: {
         option,
@@ -223,7 +223,7 @@ async function readBufferFile(path, label, option) {
 
 async function readWorkflowInput(values) {
   if (values.file === undefined) {
-    throw new XhscliError('USAGE_ERROR', '--file <script.mjs> is required', {
+    throw new XhsError('USAGE_ERROR', '--file <script.mjs> is required', {
       details: { option: '--file', reason: 'required' },
     })
   }
@@ -248,7 +248,7 @@ async function readWorkflowInput(values) {
 
 async function readParamsInput(values) {
   if (values.params !== undefined && values['params-file'] !== undefined) {
-    throw new XhscliError('INVALID_PARAMS', 'Pass either --params or --params-file, not both', {
+    throw new XhsError('INVALID_PARAMS', 'Pass either --params or --params-file, not both', {
       details: {
         fields: ['--params', '--params-file'],
         reason: 'mutually_exclusive',
@@ -286,7 +286,7 @@ function parseCommand(argv) {
       strict: true,
     })
   } catch (error) {
-    throw new XhscliError('USAGE_ERROR', 'Invalid command-line options', {
+    throw new XhsError('USAGE_ERROR', 'Invalid command-line options', {
       cause: error,
       details: {
         reason: 'option_parse_failed',
@@ -297,14 +297,14 @@ function parseCommand(argv) {
 
   const positionals = parsed.positionals
   if (positionals.length === 0 && parsed.values.help !== true) {
-    throw new XhscliError('USAGE_ERROR', 'A command is required', {
+    throw new XhsError('USAGE_ERROR', 'A command is required', {
       details: { reason: 'command_required', supportedCommands: SUPPORTED_COMMANDS },
     })
   }
 
   const command = positionals[0] ?? 'help'
   if (!Object.hasOwn(COMMAND_OPTIONS, command)) {
-    throw new XhscliError('USAGE_ERROR', `Unknown command "${truncateText(command, 100)}"`, {
+    throw new XhsError('USAGE_ERROR', `Unknown command "${truncateText(command, 100)}"`, {
       details: {
         reason: 'unknown_command',
         command: truncateText(command, 100),
@@ -315,7 +315,7 @@ function parseCommand(argv) {
   const allowedOptions = new Set([...GLOBAL_OPTIONS, ...COMMAND_OPTIONS[command]])
   for (const key of Object.keys(parsed.values)) {
     if (!allowedOptions.has(key)) {
-      throw new XhscliError('USAGE_ERROR', `Option --${key} is not valid for command "${command}"`, {
+      throw new XhsError('USAGE_ERROR', `Option --${key} is not valid for command "${command}"`, {
         details: {
           reason: 'option_not_allowed_for_command',
           option: `--${key}`,
@@ -328,7 +328,7 @@ function parseCommand(argv) {
   const isHelp = command === 'help' || parsed.values.help === true
   if (isHelp) {
     if (positionals.length > 2) {
-      throw new XhscliError('USAGE_ERROR', 'Too many arguments for help', {
+      throw new XhsError('USAGE_ERROR', 'Too many arguments for help', {
         details: { reason: 'wrong_positional_count', command: 'help', maximum: 2, actual: positionals.length },
       })
     }
@@ -339,7 +339,7 @@ function parseCommand(argv) {
   const expectedMinimum = requiresName ? 2 : 1
   const expectedMaximum = requiresName ? 2 : 1
   if (positionals.length < expectedMinimum || positionals.length > expectedMaximum) {
-    throw new XhscliError(
+    throw new XhsError(
       'USAGE_ERROR',
       requiresName && positionals.length < 2
         ? `Command "${command}" requires a workflow name`
@@ -383,7 +383,7 @@ function inferCommand(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
     if (argument === '--') {
-      return argv[index + 1] ?? 'xhscli'
+      return argv[index + 1] ?? 'xhs'
     }
     if (argument === '-h' || argument === '--help') continue
     if (argument.startsWith('--')) {
@@ -395,12 +395,12 @@ function inferCommand(argv) {
     if (argument.startsWith('-')) continue
     return truncateText(argument, 100)
   }
-  return 'xhscli'
+  return 'xhs'
 }
 
 function envelopeContext(argv, parsed) {
   const command = parsed?.positionals?.[0] ?? inferCommand(argv)
-  const requestedSite = parsed?.values?.site ?? inferOptionValue(argv, 'site') ?? process.env.XHSCLI_SITE
+  const requestedSite = parsed?.values?.site ?? inferOptionValue(argv, 'site') ?? process.env.XHS_SITE
   const site = typeof requestedSite === 'string' &&
     requestedSite.length <= 100 &&
     SAFE_SLUG_PATTERN.test(requestedSite)
@@ -471,7 +471,7 @@ async function dispatch(parsed) {
 
   if (command === 'replace') {
     if (values.version === undefined) {
-      throw new XhscliError('INVALID_PARAMS', 'replace requires --version <N>', {
+      throw new XhsError('INVALID_PARAMS', 'replace requires --version <N>', {
         stage: 'validate_input',
         details: { field: '--version', command: 'replace', reason: 'required' },
       })
@@ -534,7 +534,7 @@ async function dispatch(parsed) {
     }
   }
 
-  throw new XhscliError('USAGE_ERROR', `Unknown command "${truncateText(command, 100)}"`, {
+  throw new XhsError('USAGE_ERROR', `Unknown command "${truncateText(command, 100)}"`, {
     details: { reason: 'unknown_command', command: truncateText(command, 100), supportedCommands: SUPPORTED_COMMANDS },
   })
 }

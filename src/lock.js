@@ -1,7 +1,7 @@
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { XhscliError } from './errors.js'
+import { XhsError } from './errors.js'
 
 const DEFAULT_TIMEOUT_MS = 30_000
 const DEFAULT_STALE_MS = 120_000
@@ -17,7 +17,7 @@ function delay(ms) {
 }
 
 function storeIoError(message, options) {
-  return new XhscliError('STORE_IO_ERROR', message, {
+  return new XhsError('STORE_IO_ERROR', message, {
     cause: options.cause,
     stage: 'acquire_store_lock',
     details: {
@@ -99,7 +99,7 @@ export async function withFileLock(lockPath, operation, options = {}) {
             cause: reapError,
           })
         }
-        throw new XhscliError('LOCK_TIMEOUT', `Timed out after ${timeoutMs} ms waiting for the workflow lock`, {
+        throw new XhsError('LOCK_TIMEOUT', `Timed out after ${timeoutMs} ms waiting for the workflow lock`, {
           details: { lockPath, timeoutMs, staleMs },
         })
       }

@@ -15,7 +15,7 @@ const publishNoteSchemaUrl = new URL('../migrations/publish-note.params.schema.j
 const editNoteSchemaUrl = new URL('../migrations/edit-note.params.schema.json', import.meta.url)
 const replySchemaUrl = new URL('../migrations/reply-to-comment.params.schema.json', import.meta.url)
 const readmeUrl = new URL('../README.md', import.meta.url)
-const skillUrl = new URL('../skills/xhscli/SKILL.md', import.meta.url)
+const skillUrl = new URL('../skills/xhs/SKILL.md', import.meta.url)
 const workflowNames = [
   'authorize-session',
   'check-session',
@@ -186,7 +186,7 @@ test('README and DSH skill document all twelve workflows, write approval, JSON o
     }
     assert.doesNotMatch(document, /popular-first-level/)
     assert.doesNotMatch(document, /--json\b/)
-    assert.match(document, /xhscli list/)
+    assert.match(document, /xhs list/)
     assert.match(document, /error\.retryable|error\.hint|error\.details/)
     assert.match(document, /AUTH_REQUIRED/)
     assert.match(document, /CAPTCHA_REQUIRED/)

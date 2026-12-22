@@ -1,13 +1,13 @@
 ---
-name: xhscli
+name: xhs
 description: Use when discovering, inspecting, saving, replacing, versioning, or running saved Xiaohongshu browser workflows through the DeepSeek Harness workflow manager.
 ---
 
-# xhscli
+# xhs
 
-Use `xhscli` as the only interface to stored browser workflows. Do not invent workflow paths, edit files under `$DSH_HOME/browser-workflows`, or invoke `browser-code-tool` directly for a saved workflow.
+Use `xhs` as the only interface to stored browser workflows. Do not invent workflow paths, edit files under `$DSH_HOME/browser-workflows`, or invoke `browser-code-tool` directly for a saved workflow.
 
-The current Harness store contains twelve distinct Xiaohongshu workflows, each at version 1. Discover the live inventory with `xhscli list` rather than assuming a workflow or version exists:
+The current Harness store contains twelve distinct Xiaohongshu workflows, each at version 1. Discover the live inventory with `xhs list` rather than assuming a workflow or version exists:
 
 - **`authorize-session`** opens the Xiaohongshu creator login in the persistent Playwright CLI Chrome profile and verifies authorization. When login is required it returns `authorization_required`, `actionRequired: "scan_qr"`, and only the cropped QR element PNG in `qrCode.dataUrl`; it never returns a full-page screenshot or enters credentials. Send only the QR image to the owner, keep the Playwright CLI session open, then rerun `authorize-session` after scanning.
 - **`check-session`** checks readiness, login or verification state, and an optional expected profile id. Expected states such as `login_required`, `verification_required`, and `account_mismatch` are structured success results, not crashes.
@@ -62,57 +62,57 @@ Always branch on `ok`, `error.code`, `error.retryable`, `error.hint`, and `error
 
 ## Discover And Inspect
 
-1. **List:** run `xhscli list`. Read `data.workflows` and each workflow's `name`, latest `version`, `description`, `risk`, and optional `paramsSchema`.
-2. **Versions:** run `xhscli versions <name>` when history matters. Inspect `data.versions`.
-3. **Show:** run `xhscli show <name>` or `xhscli show <name> --version N`. Inspect `data.manifest`, `data.sourceSha256`, `data.path`, `data.manifestPath`, `risk`, `paramsSchema`, and `source` before execution. Do not silently run a workflow whose `risk` is incompatible with the task.
+1. **List:** run `xhs list`. Read `data.workflows` and each workflow's `name`, latest `version`, `description`, `risk`, and optional `paramsSchema`.
+2. **Versions:** run `xhs versions <name>` when history matters. Inspect `data.versions`.
+3. **Show:** run `xhs show <name>` or `xhs show <name> --version N`. Inspect `data.manifest`, `data.sourceSha256`, `data.path`, `data.manifestPath`, `risk`, `paramsSchema`, and `source` before execution. Do not silently run a workflow whose `risk` is incompatible with the task.
 
 ## Run
 
-Run `xhscli run <name>` and pin a reviewed version with `--version N`. Supply parameters with `--params '<json>'` or `--params-file <file>`, and set a budget with `--timeout-ms <ms>` when appropriate:
+Run `xhs run <name>` and pin a reviewed version with `--version N`. Supply parameters with `--params '<json>'` or `--params-file <file>`, and set a budget with `--timeout-ms <ms>` when appropriate:
 
 ```sh
-xhscli run check-session --version 1 --params '{}'
+xhs run check-session --version 1 --params '{}'
 
-xhscli run authorize-session --version 1 \
+xhs run authorize-session --version 1 \
   --params '{}' \
   --timeout-ms 180000
 
-xhscli run get-account-profile --version 1 \
+xhs run get-account-profile --version 1 \
   --params '{"limit":{"notes":3}}' \
   --timeout-ms 180000
 
-xhscli run search-keyword-posts-comments --version 1 \
+xhs run search-keyword-posts-comments --version 1 \
   --params '{"keyword":"周末去哪玩"}' \
   --timeout-ms 180000
 
-xhscli run get-post-detail --version 1 \
+xhs run get-post-detail --version 1 \
   --params '{"postId":"<returned id>","searchKeyword":"周末去哪玩","limit":{"comments":2,"replies":2}}' \
   --timeout-ms 180000
 
-xhscli run list-note-drafts --version 1 \
+xhs run list-note-drafts --version 1 \
   --params '{"kind":"image","limit":{"drafts":10}}' \
   --timeout-ms 180000
 
-xhscli run get-account-info --version 1 \
+xhs run get-account-info --version 1 \
   --timeout-ms 180000
 
-xhscli run delete-note-draft --version 1 \
+xhs run delete-note-draft --version 1 \
   --params '{"draftId":"<exact returned draft id>","kind":"image","dryRun":true}' \
   --timeout-ms 180000
 
-xhscli run edit-note --version 1 \
+xhs run edit-note --version 1 \
   --params '{"noteId":"<exact published note id>","title":"修正后的标题","content":"完整修正正文","tags":["AI"],"dryRun":true}' \
   --timeout-ms 180000
 
-xhscli run save-note-draft --version 1 \
+xhs run save-note-draft --version 1 \
   --params '{"title":"周末记录","content":"完整正文","tags":["周末去哪玩"],"media":["/absolute/image.png"],"dryRun":true}' \
   --timeout-ms 180000
 
-xhscli run publish-note --version 1 \
+xhs run publish-note --version 1 \
   --params '{"title":"周末记录","content":"完整正文","tags":["周末去哪玩"],"media":["/absolute/image.png"],"dryRun":true}' \
   --timeout-ms 180000
 
-xhscli run reply-to-comment --version 1 \
+xhs run reply-to-comment --version 1 \
   --params '{"postId":"<exact post id>","searchKeyword":"<matching keyword>","commentId":"comment-<exact id>","replyText":"<exact reply>","dryRun":true}' \
   --timeout-ms 180000
 ```
@@ -123,14 +123,14 @@ Use `get-account-profile` without `profileUrl` to read the logged-in account, or
 
 ## Write Authorization
 
-For a `risk: "write"` workflow, `xhscli run` returns exit `8` and non-retryable `APPROVAL_REQUIRED` before executor invocation whenever `params.dryRun !== true` and `--confirm-write` is absent. Read `error.details.workflow`, `error.details.params`, and `error.details.target`, show the exact workflow/version/parameters/target/contents to the owner, and rerun with `--confirm-write` only after explicit owner approval for that exact action. Never add `--confirm-write` proactively or reuse approval for a changed parameter or target.
+For a `risk: "write"` workflow, `xhs run` returns exit `8` and non-retryable `APPROVAL_REQUIRED` before executor invocation whenever `params.dryRun !== true` and `--confirm-write` is absent. Read `error.details.workflow`, `error.details.params`, and `error.details.target`, show the exact workflow/version/parameters/target/contents to the owner, and rerun with `--confirm-write` only after explicit owner approval for that exact action. Never add `--confirm-write` proactively or reuse approval for a changed parameter or target.
 
 `dryRun:true` may run without approval because all five write workflows validate locally and inspect the exact real target without deleting, editing, uploading, replying, saving, or publishing. `--confirm-write` does not replace workflow validation or post-action verification. For `delete-note-draft`, use the exact `draftId` and optional `kind` returned by `list-note-drafts`; `dryRun:false` is permanent for the current browser profile and returns success only after IndexedDB and the draft-box UI remain absent for five seconds. `DRAFT_DELETE_REAPPEARED` means another open creator editor is likely auto-saving the draft, so close conflicting tabs and obtain fresh approval rather than retrying blindly. For `edit-note`, use an exact published `noteId`; `dryRun:false` updates public text and topics but preserves media, and success requires reopening the same note edit page after the update signal with exact persisted title/content/topics and an unchanged media count. For `save-note-draft`, Xiaohongshu stores image drafts in the current browser profile's IndexedDB, not on the server; return data has `draft.url: null` and states that limitation. For `reply-to-comment`, use the exact `commentId` returned by `get-post-detail`; when the target is missing, rerun `get-post-detail --version 1` with the same `postId` and `searchKeyword` before requesting fresh approval.
 
 The browser runtime is Playwright CLI with a dedicated persistent Chrome profile. When browser runtime configuration is needed, put global flags before the command:
 
 ```sh
-xhscli --browser-code-tool <path> --playwright-cli <path> \
+xhs --browser-code-tool <path> --playwright-cli <path> \
   --playwright-session <name> --chrome-profile <dir> run <name>
 ```
 
@@ -139,7 +139,7 @@ xhscli --browser-code-tool <path> --playwright-cli <path> \
 Use the stable error contract and deterministic exit codes:
 
 - Exit `2`: `USAGE_ERROR`, `INVALID_WORKFLOW_NAME`, `INVALID_PARAMS`. Correct the option, slug, JSON, schema, or file path in `details`.
-- Exit `3`: `WORKFLOW_NOT_FOUND`, `VERSION_NOT_FOUND`. Run `xhscli list` or `xhscli versions <name>` and use `details.availableWorkflows` or `details.availableVersions`.
+- Exit `3`: `WORKFLOW_NOT_FOUND`, `VERSION_NOT_FOUND`. Run `xhs list` or `xhs versions <name>` and use `details.availableWorkflows` or `details.availableVersions`.
 - Exit `4`: `INVALID_WORKFLOW_SOURCE`, `MANIFEST_INVALID`, `SOURCE_HASH_MISMATCH`. Fix source syntax or repair/restore the store from a trusted copy. Never execute a workflow with invalid manifest or source integrity.
 - Exit `5`: `STORE_IO_ERROR`, `LOCK_TIMEOUT`. For `STORE_IO_ERROR`, inspect `details.operation`, `details.path`, and `details.osCode`. `LOCK_TIMEOUT` is retryable; retry after the active writer finishes, or reduce concurrency.
 - Exit `6`: `EXECUTOR_NOT_FOUND`, `EXECUTOR_SPAWN_FAILED`, `EXECUTOR_TIMEOUT`, `EXECUTOR_PROTOCOL_ERROR`. Inspect `details.executor` without exposing secrets. `EXECUTOR_TIMEOUT` is retryable with a larger timeout or smaller workflow scope. Protocol errors describe invalid or missing executor JSON through bounded previews.
@@ -166,13 +166,13 @@ The write workflows additionally emit `CREATOR_ACCESS_REQUIRED`, `DRAFT_NOT_FOUN
 Publish a complete executable ES module with:
 
 ```sh
-xhscli save <name> --file <script.mjs> \
+xhs save <name> --file <script.mjs> \
   --description <text> --risk <read|write> \
   [--tag <tag>]... [--params-schema <file>]
 ```
 
 `save` is append-only and creates the next version. `risk` defaults to `read`; tags are repeatable and deduplicated.
 
-`xhscli replace <name> --version N --file <script.mjs> [--description <text>] [--risk <read|write>] [--tag <tag>]... [--params-schema <file>]` is only an explicit development-time escape hatch for a task that authorizes in-place iteration. It preserves the version number, verifies existing manifest and source integrity, validates the replacement, recomputes source hash and bytes, and preserves omitted metadata fields. Do not use `replace` for normal publication or silent history rewrites.
+`xhs replace <name> --version N --file <script.mjs> [--description <text>] [--risk <read|write>] [--tag <tag>]... [--params-schema <file>]` is only an explicit development-time escape hatch for a task that authorizes in-place iteration. It preserves the version number, verifies existing manifest and source integrity, validates the replacement, recomputes source hash and bytes, and preserves omitted metadata fields. Do not use `replace` for normal publication or silent history rewrites.
 
 Never encode credentials in workflow source, parameters, metadata, logs, or error reports.

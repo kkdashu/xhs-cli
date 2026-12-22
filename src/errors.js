@@ -46,12 +46,12 @@ export const ERROR_DEFINITIONS = Object.freeze({
   USAGE_ERROR: Object.freeze({
     stage: 'parse_cli',
     retryable: false,
-    hint: 'Correct the command invocation using `xhscli --help`, then retry.',
+    hint: 'Correct the command invocation using `xhs --help`, then retry.',
   }),
   INVALID_WORKFLOW_NAME: Object.freeze({
     stage: 'validate_input',
     retryable: false,
-    hint: 'Use the lowercase slug format shown in error.details.pattern, or run `xhscli list` to discover valid workflow names.',
+    hint: 'Use the lowercase slug format shown in error.details.pattern, or run `xhs list` to discover valid workflow names.',
   }),
   INVALID_PARAMS: Object.freeze({
     stage: 'validate_params',
@@ -61,12 +61,12 @@ export const ERROR_DEFINITIONS = Object.freeze({
   WORKFLOW_NOT_FOUND: Object.freeze({
     stage: 'load_workflow',
     retryable: false,
-    hint: 'Run `xhscli list` and retry with one of error.details.availableWorkflows.',
+    hint: 'Run `xhs list` and retry with one of error.details.availableWorkflows.',
   }),
   VERSION_NOT_FOUND: Object.freeze({
     stage: 'load_workflow',
     retryable: false,
-    hint: 'Run `xhscli versions <name>` and retry with one of error.details.availableVersions.',
+    hint: 'Run `xhs versions <name>` and retry with one of error.details.availableVersions.',
   }),
   INVALID_WORKFLOW_SOURCE: Object.freeze({
     stage: 'validate_workflow_source',
@@ -76,12 +76,12 @@ export const ERROR_DEFINITIONS = Object.freeze({
   MANIFEST_INVALID: Object.freeze({
     stage: 'validate_store',
     retryable: false,
-    hint: 'Do not execute this workflow. Repair or restore the manifest from a trusted copy, then verify the store with `xhscli show`.',
+    hint: 'Do not execute this workflow. Repair or restore the manifest from a trusted copy, then verify the store with `xhs show`.',
   }),
   SOURCE_HASH_MISMATCH: Object.freeze({
     stage: 'validate_store',
     retryable: false,
-    hint: 'Do not execute this workflow. Repair or restore the workflow source or manifest from a trusted copy, then verify the store with `xhscli show`.',
+    hint: 'Do not execute this workflow. Repair or restore the workflow source or manifest from a trusted copy, then verify the store with `xhs show`.',
   }),
   STORE_IO_ERROR: Object.freeze({
     stage: 'access_store',
@@ -116,7 +116,7 @@ export const ERROR_DEFINITIONS = Object.freeze({
   WORKFLOW_EXECUTION_FAILED: Object.freeze({
     stage: 'execute_workflow',
     retryable: false,
-    hint: 'Inspect error.details.executorError, bounded logs, and screenshot context; retry if appropriate, or repair the workflow source and use `xhscli replace` for this version.',
+    hint: 'Inspect error.details.executorError, bounded logs, and screenshot context; retry if appropriate, or repair the workflow source and use `xhs replace` for this version.',
   }),
   APPROVAL_REQUIRED: Object.freeze({
     stage: 'authorize_write',
@@ -282,13 +282,13 @@ export function errorMessage(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
-export class XhscliError extends Error {
+export class XhsError extends Error {
   constructor(code, message, options = {}) {
     const normalizedCode = Object.hasOwn(ERROR_DEFINITIONS, code) ? code : 'INTERNAL_ERROR'
     const definition = ERROR_DEFINITIONS[normalizedCode]
     const safeMessage = truncateText(redactText(message), MAX_ERROR_MESSAGE_BYTES)
     super(safeMessage, options.cause === undefined ? undefined : { cause: options.cause })
-    this.name = 'XhscliError'
+    this.name = 'XhsError'
     this.code = normalizedCode
     this.stage = options.stage ?? definition.stage
     this.retryable = typeof options.retryable === 'boolean' ? options.retryable : definition.retryable
@@ -298,7 +298,7 @@ export class XhscliError extends Error {
 }
 
 export function serializeError(error) {
-  if (error instanceof XhscliError) {
+  if (error instanceof XhsError) {
     return {
       code: error.code,
       message: truncateText(redactText(error.message), MAX_ERROR_MESSAGE_BYTES),
@@ -309,7 +309,7 @@ export function serializeError(error) {
     }
   }
 
-  const internalError = new XhscliError(
+  const internalError = new XhsError(
     'INTERNAL_ERROR',
     errorMessage(error),
     { details: { errorName: error instanceof Error ? error.name : typeof error } },
@@ -337,6 +337,6 @@ export function createErrorEnvelope(command, site, error) {
 }
 
 export function exitCodeForError(error) {
-  if (error instanceof XhscliError) return EXIT_CODES[error.code] ?? 1
+  if (error instanceof XhsError) return EXIT_CODES[error.code] ?? 1
   return 1
 }

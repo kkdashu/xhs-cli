@@ -3,7 +3,7 @@ import { constants } from 'node:fs'
 import { access, stat } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import {
-  XhscliError,
+  XhsError,
   boundedLogs,
   errorMessage,
   sanitizeErrorDetails,
@@ -47,26 +47,26 @@ async function validateJavaScriptEntry(invocation, context) {
     info = await stat(invocation.entryPath)
   } catch (error) {
     if (error?.code === 'ENOENT') {
-      throw new XhscliError('EXECUTOR_NOT_FOUND', 'Configured browser executor entry file was not found', {
+      throw new XhsError('EXECUTOR_NOT_FOUND', 'Configured browser executor entry file was not found', {
         cause: error,
         details: { reason: 'entry_not_found', executor: context },
       })
     }
-    throw new XhscliError('EXECUTOR_SPAWN_FAILED', 'Could not inspect the configured browser executor entry file', {
+    throw new XhsError('EXECUTOR_SPAWN_FAILED', 'Could not inspect the configured browser executor entry file', {
       cause: error,
       retryable: RETRYABLE_SPAWN_CODES.has(error?.code),
       details: { reason: 'entry_inaccessible', osCode: error?.code ?? null, executor: context },
     })
   }
   if (!info.isFile()) {
-    throw new XhscliError('EXECUTOR_SPAWN_FAILED', 'Configured browser executor entry path is not a file', {
+    throw new XhsError('EXECUTOR_SPAWN_FAILED', 'Configured browser executor entry path is not a file', {
       details: { reason: 'entry_not_file', executor: context },
     })
   }
   try {
     await access(invocation.entryPath, constants.R_OK)
   } catch (error) {
-    throw new XhscliError('EXECUTOR_SPAWN_FAILED', 'Configured browser executor entry file is not readable', {
+    throw new XhsError('EXECUTOR_SPAWN_FAILED', 'Configured browser executor entry file is not readable', {
       cause: error,
       retryable: RETRYABLE_SPAWN_CODES.has(error?.code),
       details: { reason: 'entry_unreadable', osCode: error?.code ?? null, executor: context },
@@ -76,7 +76,7 @@ async function validateJavaScriptEntry(invocation, context) {
 
 export function buildBrowserExecutorArgs(options) {
   if (options.params !== undefined && options.paramsFile !== undefined) {
-    throw new XhscliError('INVALID_PARAMS', 'Pass either params or paramsFile, not both', {
+    throw new XhsError('INVALID_PARAMS', 'Pass either params or paramsFile, not both', {
       details: { fields: ['params', 'paramsFile'], reason: 'mutually_exclusive' },
     })
   }
@@ -205,7 +205,7 @@ function runProcess(executable, args, options) {
 }
 
 function protocolError(message, details, cause) {
-  return new XhscliError('EXECUTOR_PROTOCOL_ERROR', message, { cause, details })
+  return new XhsError('EXECUTOR_PROTOCOL_ERROR', message, { cause, details })
 }
 
 function validateExecutionResult(value, context) {
@@ -322,7 +322,7 @@ function assertWriteApproval(resolved, options) {
   if (options.confirmWrite === true) return
 
   const safeParams = sanitizeErrorDetails(params === undefined ? {} : params)
-  throw new XhscliError(
+  throw new XhsError(
     'APPROVAL_REQUIRED',
     `Write workflow "${resolved.name}"@${resolved.version} requires --confirm-write for a non-dry-run execution`,
     {
@@ -388,7 +388,7 @@ export async function executeWorkflow(options) {
   if (processResult.spawnError) {
     const missing = processResult.spawnError?.code === 'ENOENT'
     const retryable = RETRYABLE_SPAWN_CODES.has(processResult.spawnError?.code)
-    throw new XhscliError(
+    throw new XhsError(
       missing ? 'EXECUTOR_NOT_FOUND' : 'EXECUTOR_SPAWN_FAILED',
       missing ? 'Configured browser executor was not found' : 'Could not start the browser executor',
       {
@@ -414,7 +414,7 @@ export async function executeWorkflow(options) {
     })
   }
   if (processResult.timedOut) {
-    throw new XhscliError('EXECUTOR_TIMEOUT', 'Browser executor exceeded the hard timeout', {
+    throw new XhsError('EXECUTOR_TIMEOUT', 'Browser executor exceeded the hard timeout', {
       details: {
         reason: 'hard_timeout',
         workflow: workflowSummary(resolved),
@@ -468,7 +468,7 @@ export async function executeWorkflow(options) {
   if (!execution.ok || processResult.exitCode !== 0) {
     const timeout = execution.error?.code === 'RUN_TIMEOUT'
     const retryable = timeout || execution.error?.retryable === true
-    throw new XhscliError(
+    throw new XhsError(
       timeout ? 'EXECUTOR_TIMEOUT' : 'WORKFLOW_EXECUTION_FAILED',
       timeout ? 'Workflow execution timed out' : 'Workflow execution failed',
       { retryable, details: executionFailureDetails(resolved, execution, processResult) },

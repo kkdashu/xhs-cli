@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { atomicWriteFile, serializeJson, syncDirectory, writeFileDurably } from './fs-atomic.js'
 import { withFileLock } from './lock.js'
-import { XhscliError, errorMessage, textPreview, truncateText } from './errors.js'
+import { XhsError, errorMessage, textPreview, truncateText } from './errors.js'
 import {
   MAX_SOURCE_BYTES,
   SAFE_SLUG_PATTERN,
@@ -29,7 +29,7 @@ function errorCode(error) {
 }
 
 function storeIoError(message, options) {
-  return new XhscliError('STORE_IO_ERROR', message, {
+  return new XhsError('STORE_IO_ERROR', message, {
     cause: options.cause,
     stage: options.stage ?? 'access_store',
     details: {
@@ -42,7 +42,7 @@ function storeIoError(message, options) {
 }
 
 function manifestError(message, details = {}, cause) {
-  return new XhscliError('MANIFEST_INVALID', message, { cause, details })
+  return new XhsError('MANIFEST_INVALID', message, { cause, details })
 }
 
 function parseJsonDocument(text, label, filePath, details = {}) {
@@ -72,13 +72,13 @@ function parseJsonDocument(text, label, filePath, details = {}) {
 function normalizeDescription(value) {
   if (value === undefined) return ''
   if (typeof value !== 'string') {
-    throw new XhscliError('INVALID_PARAMS', 'description must be a string', {
+    throw new XhsError('INVALID_PARAMS', 'description must be a string', {
       stage: 'validate_input',
       details: { field: 'description', reason: 'string_required' },
     })
   }
   if (value.length > 16_384) {
-    throw new XhscliError('INVALID_PARAMS', 'description must be at most 16384 characters', {
+    throw new XhsError('INVALID_PARAMS', 'description must be at most 16384 characters', {
       stage: 'validate_input',
       details: { field: 'description', reason: 'max_length_exceeded', maxLength: 16_384, actualLength: value.length },
     })
@@ -89,7 +89,7 @@ function normalizeDescription(value) {
 function normalizeRisk(value) {
   const risk = value === undefined ? 'read' : value
   if (!RISKS.has(risk)) {
-    throw new XhscliError('INVALID_PARAMS', 'risk must be either "read" or "write"', {
+    throw new XhsError('INVALID_PARAMS', 'risk must be either "read" or "write"', {
       stage: 'validate_input',
       details: {
         field: 'risk',
@@ -104,7 +104,7 @@ function normalizeRisk(value) {
 function normalizeParamsSchema(value) {
   if (value === undefined) return undefined
   if (typeof value !== 'boolean' && !isPlainObject(value)) {
-    throw new XhscliError('INVALID_PARAMS', 'params schema must be a JSON Schema object or boolean', {
+    throw new XhsError('INVALID_PARAMS', 'params schema must be a JSON Schema object or boolean', {
       stage: 'validate_input',
       details: { field: 'paramsSchema', reason: 'object_or_boolean_required' },
     })
@@ -113,14 +113,14 @@ function normalizeParamsSchema(value) {
   try {
     serialized = JSON.stringify(value)
   } catch (error) {
-    throw new XhscliError('INVALID_PARAMS', 'params schema is not JSON-serializable', {
+    throw new XhsError('INVALID_PARAMS', 'params schema is not JSON-serializable', {
       cause: error,
       stage: 'validate_input',
       details: { field: 'paramsSchema', reason: 'not_json_serializable', error: textPreview(errorMessage(error), 512) },
     })
   }
   if (serialized === undefined) {
-    throw new XhscliError('INVALID_PARAMS', 'params schema must be JSON-serializable', {
+    throw new XhsError('INVALID_PARAMS', 'params schema must be JSON-serializable', {
       stage: 'validate_input',
       details: { field: 'paramsSchema', reason: 'not_json_serializable' },
     })
@@ -131,7 +131,7 @@ function normalizeParamsSchema(value) {
 async function validateModuleSyntax(source) {
   let temporaryDirectory
   try {
-    temporaryDirectory = await mkdtemp(join(tmpdir(), 'xhscli-source-'))
+    temporaryDirectory = await mkdtemp(join(tmpdir(), 'xhs-source-'))
     await writeFileDurably(join(temporaryDirectory, 'workflow.mjs'), source)
   } catch (error) {
     if (temporaryDirectory !== undefined) {
@@ -175,7 +175,7 @@ async function validateModuleSyntax(source) {
   const normalizedDiagnostic = rawDiagnostic.replaceAll(stagedFile, 'workflow.mjs')
   const lineMatch = normalizedDiagnostic.match(/workflow\.mjs:(\d+)/)
   const diagnostic = textPreview(normalizedDiagnostic.split('\n').slice(-12).join('\n'), 4096)
-  throw new XhscliError('INVALID_WORKFLOW_SOURCE', 'workflow source is not valid JavaScript', {
+  throw new XhsError('INVALID_WORKFLOW_SOURCE', 'workflow source is not valid JavaScript', {
     cause: checkError,
     details: {
       reason: 'syntax_error',
@@ -190,12 +190,12 @@ async function validateModuleSyntax(source) {
 function normalizeSource(input) {
   const source = toSourceBuffer(input.source)
   if (source.byteLength === 0) {
-    throw new XhscliError('INVALID_WORKFLOW_SOURCE', 'workflow source must not be empty', {
+    throw new XhsError('INVALID_WORKFLOW_SOURCE', 'workflow source must not be empty', {
       details: { reason: 'empty_source', sourceBytes: 0 },
     })
   }
   if (source.byteLength > MAX_SOURCE_BYTES) {
-    throw new XhscliError('INVALID_WORKFLOW_SOURCE', `workflow source exceeds the ${MAX_SOURCE_BYTES} byte limit`, {
+    throw new XhsError('INVALID_WORKFLOW_SOURCE', `workflow source exceeds the ${MAX_SOURCE_BYTES} byte limit`, {
       details: { reason: 'source_too_large', maxBytes: MAX_SOURCE_BYTES, sourceBytes: source.byteLength },
     })
   }
@@ -216,14 +216,14 @@ function lockOptionsFrom(manager) {
 export class WorkflowManager {
   constructor(options = {}) {
     if (typeof options.storeRoot !== 'string' || !options.storeRoot.trim()) {
-      throw new XhscliError('INVALID_PARAMS', 'storeRoot must be a non-empty path', {
+      throw new XhsError('INVALID_PARAMS', 'storeRoot must be a non-empty path', {
         stage: 'validate_input',
         details: { field: 'storeRoot', reason: 'non_empty_path_required' },
       })
     }
     for (const field of ['lockTimeoutMs', 'lockStaleMs']) {
       if (options[field] !== undefined && (!Number.isSafeInteger(options[field]) || options[field] < 1)) {
-        throw new XhscliError('INVALID_PARAMS', `${field} must be a positive integer`, {
+        throw new XhsError('INVALID_PARAMS', `${field} must be a positive integer`, {
           stage: 'validate_input',
           details: { field, reason: 'positive_integer_required' },
         })
@@ -276,7 +276,7 @@ export class WorkflowManager {
     try {
       return await withFileLock(lockPath, operation, lockOptionsFrom(this))
     } catch (error) {
-      if (error instanceof XhscliError) throw error
+      if (error instanceof XhsError) throw error
       throw storeIoError('Workflow store operation failed', {
         cause: error,
         stage: context.stage,
@@ -319,7 +319,7 @@ export class WorkflowManager {
           }, error)
         }
         const availableWorkflows = await this.availableWorkflowNames()
-        throw new XhscliError('WORKFLOW_NOT_FOUND', `Workflow "${name}" was not found`, {
+        throw new XhsError('WORKFLOW_NOT_FOUND', `Workflow "${name}" was not found`, {
           details: { site: this.site, requestedName: name, availableWorkflows },
         })
       }
@@ -393,7 +393,7 @@ export class WorkflowManager {
       throw manifestError('Stored workflow metadata contains an invalid timestamp', {
         ...baseDetails,
         reason: 'invalid_timestamp',
-        field: error instanceof XhscliError ? error.details?.field : undefined,
+        field: error instanceof XhsError ? error.details?.field : undefined,
       }, error)
     }
     return metadata
@@ -469,7 +469,7 @@ export class WorkflowManager {
         throw manifestError('Workflow manifest paramsSchema is invalid', {
           ...baseDetails,
           reason: 'invalid_params_schema',
-          validation: error instanceof XhscliError ? error.details : textPreview(errorMessage(error), 512),
+          validation: error instanceof XhsError ? error.details : textPreview(errorMessage(error), 512),
         }, error)
       }
     }
@@ -494,7 +494,7 @@ export class WorkflowManager {
       throw manifestError('Workflow manifest contains an invalid timestamp', {
         ...baseDetails,
         reason: 'invalid_timestamp',
-        field: error instanceof XhscliError ? error.details?.field : undefined,
+        field: error instanceof XhsError ? error.details?.field : undefined,
       }, error)
     }
     return manifest
@@ -504,7 +504,7 @@ export class WorkflowManager {
     const metadata = knownMetadata ?? await this.readMetadata(name)
     const numericVersion = parseVersion(version)
     if (!metadata.versions.includes(numericVersion)) {
-      throw new XhscliError('VERSION_NOT_FOUND', `Workflow "${name}" does not have version ${numericVersion}`, {
+      throw new XhsError('VERSION_NOT_FOUND', `Workflow "${name}" does not have version ${numericVersion}`, {
         details: {
           site: this.site,
           requestedName: name,
@@ -522,7 +522,7 @@ export class WorkflowManager {
       source = await readFile(sourcePath)
     } catch (error) {
       if (errorCode(error) === 'ENOENT') {
-        throw new XhscliError('SOURCE_HASH_MISMATCH', 'Workflow source file is missing', {
+        throw new XhsError('SOURCE_HASH_MISMATCH', 'Workflow source file is missing', {
           details: {
             reason: 'source_missing',
             workflowName: name,
@@ -545,7 +545,7 @@ export class WorkflowManager {
 
     const digest = sha256(source)
     if (source.byteLength !== manifest.sourceBytes || digest !== manifest.sourceSha256) {
-      throw new XhscliError('SOURCE_HASH_MISMATCH', 'Workflow source integrity check failed', {
+      throw new XhsError('SOURCE_HASH_MISMATCH', 'Workflow source integrity check failed', {
         details: {
           reason: source.byteLength !== manifest.sourceBytes ? 'source_size_mismatch' : 'source_hash_mismatch',
           workflowName: name,
@@ -605,7 +605,7 @@ export class WorkflowManager {
   async save(name, input) {
     const workflowName = assertWorkflowName(name)
     if (!isPlainObject(input)) {
-      throw new XhscliError('INVALID_PARAMS', 'save input must be an object', {
+      throw new XhsError('INVALID_PARAMS', 'save input must be an object', {
         stage: 'validate_input',
         details: { field: 'input', reason: 'object_required' },
       })
@@ -631,7 +631,7 @@ export class WorkflowManager {
       }
       const version = (metadata?.latestVersion ?? 0) + 1
       if (!Number.isSafeInteger(version)) {
-        throw new XhscliError('INVALID_PARAMS', 'Next workflow version exceeds the safe integer range', {
+        throw new XhsError('INVALID_PARAMS', 'Next workflow version exceeds the safe integer range', {
           details: { workflowName, reason: 'version_overflow' },
         })
       }
@@ -694,13 +694,13 @@ export class WorkflowManager {
   async replace(name, input) {
     const workflowName = assertWorkflowName(name)
     if (!isPlainObject(input)) {
-      throw new XhscliError('INVALID_PARAMS', 'replace input must be an object', {
+      throw new XhsError('INVALID_PARAMS', 'replace input must be an object', {
         stage: 'validate_input',
         details: { field: 'input', reason: 'object_required' },
       })
     }
     if (!Object.hasOwn(input, 'version')) {
-      throw new XhscliError('INVALID_PARAMS', 'replace requires an explicit version', {
+      throw new XhsError('INVALID_PARAMS', 'replace requires an explicit version', {
         stage: 'validate_input',
         details: { field: 'version', reason: 'required' },
       })
@@ -717,7 +717,7 @@ export class WorkflowManager {
     return await this.withStoreLock(workflowName, async () => {
       const metadata = await this.readMetadata(workflowName)
       if (!metadata.versions.includes(version)) {
-        throw new XhscliError('VERSION_NOT_FOUND', `Workflow "${workflowName}" does not have version ${version}`, {
+        throw new XhsError('VERSION_NOT_FOUND', `Workflow "${workflowName}" does not have version ${version}`, {
           details: {
             site: this.site,
             requestedName: workflowName,

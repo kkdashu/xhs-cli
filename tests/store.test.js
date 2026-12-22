@@ -20,7 +20,7 @@ function digest(text) {
 }
 
 async function makeTempDirectory(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'xhscli-test-'))
+  const directory = await mkdtemp(join(tmpdir(), 'xhs-test-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   return directory
 }

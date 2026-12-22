@@ -9,14 +9,14 @@ import {
   ERROR_DEFINITIONS,
   EXIT_CODES,
   REQUIRED_ERROR_CODES,
-  XhscliError,
+  XhsError,
   boundedLogs,
   exitCodeForError,
   serializeError,
 } from '../src/errors.js'
 import { WorkflowManager } from '../src/manager.js'
 
-const cliPath = resolve('bin/xhscli.js')
+const cliPath = resolve('bin/xhs.js')
 const ERROR_OBJECT_KEYS = ['code', 'message', 'stage', 'retryable', 'hint', 'details']
 
 function runCli(args) {
@@ -78,7 +78,7 @@ test('required error codes have stable metadata, serialization, redaction, and e
   assert.equal(ERROR_DEFINITIONS.SOURCE_HASH_MISMATCH.retryable, false)
   assert.equal(ERROR_DEFINITIONS.APPROVAL_REQUIRED.retryable, false)
 
-  const error = new XhscliError('MANIFEST_INVALID', 'failed with Bearer abc.def.ghi', {
+  const error = new XhsError('MANIFEST_INVALID', 'failed with Bearer abc.def.ghi', {
     details: {
       password: 'top-secret',
       logs: ['authorization=secret-value'],
@@ -96,7 +96,7 @@ test('required error codes have stable metadata, serialization, redaction, and e
   assert.equal(exitCodeForError(error), 4)
 
   const screenshotData = 'A'.repeat(40 * 1024)
-  const screenshotError = serializeError(new XhscliError('WORKFLOW_EXECUTION_FAILED', 'failed', {
+  const screenshotError = serializeError(new XhsError('WORKFLOW_EXECUTION_FAILED', 'failed', {
     details: { screenshot: { mimeType: 'image/png', data: screenshotData, bytes: 30 * 1024 } },
   }))
   assert.equal(screenshotError.details.screenshot.data, screenshotData)
@@ -109,7 +109,7 @@ test('required error codes have stable metadata, serialization, redaction, and e
 })
 
 test('CLI reports usage, validation, and not-found errors with actionable context', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'xhscli-input-errors-'))
+  const directory = await mkdtemp(join(tmpdir(), 'xhs-input-errors-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const storeRoot = join(directory, 'store')
   const sourcePath = join(directory, 'workflow.mjs')
@@ -125,7 +125,7 @@ test('CLI reports usage, validation, and not-found errors with actionable contex
     await runCli([]),
     2,
     'USAGE_ERROR',
-    'xhscli',
+    'xhs',
   )
   parseFailure(
     await runCli(['not-a-command']),
@@ -177,7 +177,7 @@ test('CLI reports usage, validation, and not-found errors with actionable contex
   )
   assert.equal(missingWorkflow.error.details.requestedName, 'missing-workflow')
   assert.deepEqual(missingWorkflow.error.details.availableWorkflows, ['contract-workflow'])
-  assert.match(missingWorkflow.error.hint, /xhscli list/)
+  assert.match(missingWorkflow.error.hint, /xhs list/)
 
   const missingVersion = parseFailure(
     await runCli([
@@ -191,11 +191,11 @@ test('CLI reports usage, validation, and not-found errors with actionable contex
   )
   assert.equal(missingVersion.error.details.requestedVersion, 9)
   assert.deepEqual(missingVersion.error.details.availableVersions, [1])
-  assert.match(missingVersion.error.hint, /xhscli versions/)
+  assert.match(missingVersion.error.hint, /xhs versions/)
 })
 
 test('CLI reports source, manifest, hash, and store I/O failures without stack traces', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'xhscli-integrity-errors-'))
+  const directory = await mkdtemp(join(tmpdir(), 'xhs-integrity-errors-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const storeRoot = join(directory, 'store')
   const invalidSourcePath = join(directory, 'invalid.mjs')
@@ -266,7 +266,7 @@ test('CLI reports source, manifest, hash, and store I/O failures without stack t
 })
 
 test('lock contention returns the retryable LOCK_TIMEOUT contract', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'xhscli-lock-timeout-'))
+  const directory = await mkdtemp(join(tmpdir(), 'xhs-lock-timeout-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const manager = new WorkflowManager({
     storeRoot: directory,
@@ -294,7 +294,7 @@ test('lock contention returns the retryable LOCK_TIMEOUT contract', async t => {
 })
 
 test('executor missing, spawn, timeout, and protocol failures are structured', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'xhscli-executor-errors-'))
+  const directory = await mkdtemp(join(tmpdir(), 'xhs-executor-errors-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const storeRoot = join(directory, 'store')
   const sourcePath = join(directory, 'workflow.mjs')

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 
-const cliPath = resolve('bin/xhscli.js')
+const cliPath = resolve('bin/xhs.js')
 
 function runCli(args, env = process.env) {
   return new Promise((resolvePromise, reject) => {
@@ -47,19 +47,19 @@ const params = paramsIndex >= 0
   : paramsFileIndex >= 0
     ? JSON.parse(await (await import('node:fs/promises')).readFile(args[paramsFileIndex + 1], 'utf8'))
     : null
-if (process.env.XHSCLI_TEST_SENTINEL) await writeFile(process.env.XHSCLI_TEST_SENTINEL, 'invoked')
+if (process.env.XHS_TEST_SENTINEL) await writeFile(process.env.XHS_TEST_SENTINEL, 'invoked')
 process.stdout.write(JSON.stringify({ ok: true, result: { params }, logs: ['executed'] }))
 `
 
 test('--confirm-write gates non-dry-run write workflows before executor invocation', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'xhscli-write-gate-'))
+  const directory = await mkdtemp(join(tmpdir(), 'xhs-write-gate-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const storeRoot = join(directory, 'store')
   const sourcePath = join(directory, 'workflow.mjs')
   const executorPath = join(directory, 'fake-executor.mjs')
   const sentinel = join(directory, 'executed.txt')
   const paramsPath = join(directory, 'params.json')
-  const env = { ...process.env, XHSCLI_TEST_SENTINEL: sentinel }
+  const env = { ...process.env, XHS_TEST_SENTINEL: sentinel }
 
   await writeFile(sourcePath, `export default async function run({ params }) {\n  return { dryRun: params?.dryRun !== false }\n}\n`)
   await writeFile(executorPath, fakeExecutor)

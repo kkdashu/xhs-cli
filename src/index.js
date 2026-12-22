@@ -5,7 +5,7 @@ export {
   ERROR_DEFINITIONS,
   EXIT_CODES,
   REQUIRED_ERROR_CODES,
-  XhscliError,
+  XhsError,
   createErrorEnvelope,
   createSuccessEnvelope,
   exitCodeForError,

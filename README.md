@@ -1,8 +1,8 @@
-# xhscli
+# xhs-cli
 
-`xhscli` is an agent-first workflow manager and CLI for versioned Xiaohongshu browser automations owned by DeepSeek Harness. The CLI has one operating mode: every command except `help`, `--help`, and `--version` emits exactly one canonical JSON document on stdout, for both success and failure.
+`xhs-cli` provides the `xhs` command, an agent-first workflow manager and CLI for versioned Xiaohongshu browser automations owned by DeepSeek Harness. The CLI has one operating mode: every command except `help`, `--help`, and `--version` emits exactly one canonical JSON document on stdout, for both success and failure.
 
-The real Harness store contains twelve distinct Xiaohongshu workflows, each at version 1: seven read-only workflows and five explicitly approved write workflows. Run `xhscli list` to discover the live inventory instead of assuming a name or version exists:
+The real Harness store contains twelve distinct Xiaohongshu workflows, each at version 1: seven read-only workflows and five explicitly approved write workflows. Run `xhs list` to discover the live inventory instead of assuming a name or version exists:
 
 | Workflow | Use it for | Boundary |
 |---|---|---|
@@ -30,7 +30,7 @@ export default async function run({ task, page, params, log }) {
 }
 ```
 
-There is no step engine, node graph, workflow DSL, run database, or model call in `xhscli`. Browser execution remains owned by `browser-code-tool`; `xhscli` validates the stored module and delegates its path to that executor.
+There is no step engine, node graph, workflow DSL, run database, or model call in `xhs`. Browser execution remains owned by `browser-code-tool`; `xhs` validates the stored module and delegates its path to that executor.
 
 ## Install
 
@@ -39,10 +39,10 @@ Requires Node.js 20 or newer and Playwright CLI (`npm install -g @playwright/cli
 ```sh
 npm install
 npm link
-xhscli --help
+xhs --help
 ```
 
-The package has no npm runtime dependencies. `npm link` exposes the `xhscli` binary globally, and Playwright CLI owns the persistent Chrome process.
+The package has no npm runtime dependencies. `npm link` exposes the `xhs` binary globally, and Playwright CLI owns the persistent Chrome process.
 
 ## Configuration
 
@@ -50,16 +50,16 @@ The default store root is `$DSH_HOME/browser-workflows`, and `DSH_HOME` defaults
 
 | Setting | Global option | Environment | Default |
 |---|---|---|---|
-| Store root | `--store-root <path>` | `XHSCLI_STORE_ROOT` | `$DSH_HOME/browser-workflows` |
-| Site slug | `--site <slug>` | `XHSCLI_SITE` | `xiaohongshu` |
+| Store root | `--store-root <path>` | `XHS_STORE_ROOT` | `$DSH_HOME/browser-workflows` |
+| Site slug | `--site <slug>` | `XHS_SITE` | `xiaohongshu` |
 | Browser executor | `--browser-code-tool <path>` | `BROWSER_CODE_TOOL_BIN` | `browser-code-tool` |
 | Playwright CLI | `--playwright-cli <path>` | `PLAYWRIGHT_CLI_BIN` | `playwright-cli` |
 | Playwright session | `--playwright-session <name>` | `PLAYWRIGHT_CLI_SESSION` | `xhs` |
-| Chrome profile | `--chrome-profile <path>` | `XHSCLI_CHROME_PROFILE` | `$DSH_HOME/playwright/profiles/<site>` |
+| Chrome profile | `--chrome-profile <path>` | `XHS_CHROME_PROFILE` | `$DSH_HOME/playwright/profiles/<site>` |
 
 Command-line options override environment variables. A `--browser-code-tool` or `BROWSER_CODE_TOOL_BIN` value ending in `.js`, `.mjs`, or `.cjs` is run with the current Node.js executable. Other values are launched as executables from `PATH` or by path.
 
-`xhscli` always selects the execution-only `playwright-cli` runtime and passes the session and dedicated Chrome profile before the executor's `run` subcommand:
+`xhs` always selects the execution-only `playwright-cli` runtime and passes the session and dedicated Chrome profile before the executor's `run` subcommand:
 
 ```text
 browser-code-tool --runtime playwright-cli --playwright-cli <path> \
@@ -122,7 +122,7 @@ The top-level fields are always present in the order `ok`, `command`, `site`, `d
     "message": "Workflow execution failed",
     "stage": "execute_workflow",
     "retryable": false,
-    "hint": "Inspect error.details.executorError, bounded logs, and screenshot context; retry if appropriate, or repair the workflow source and use `xhscli replace` for this version.",
+    "hint": "Inspect error.details.executorError, bounded logs, and screenshot context; retry if appropriate, or repair the workflow source and use `xhs replace` for this version.",
     "details": {}
   }
 }
@@ -148,14 +148,14 @@ Every error object contains stable `code`, concise `message`, `stage`, boolean `
 
 | Code | Retryable | Agent action |
 |---|---|---|
-| `USAGE_ERROR` | `false` | Correct the invocation from `error.details` or `xhscli --help`. |
+| `USAGE_ERROR` | `false` | Correct the invocation from `error.details` or `xhs --help`. |
 | `INVALID_WORKFLOW_NAME` | `false` | Use the slug pattern in `details`, or list valid names. |
 | `INVALID_PARAMS` | `false` | Correct the option, JSON, schema, or file path identified in `details`. |
-| `WORKFLOW_NOT_FOUND` | `false` | Run `xhscli list`; `details.availableWorkflows` contains safe available names. |
-| `VERSION_NOT_FOUND` | `false` | Run `xhscli versions <name>`; `details.availableVersions` lists valid versions. |
+| `WORKFLOW_NOT_FOUND` | `false` | Run `xhs list`; `details.availableWorkflows` contains safe available names. |
+| `VERSION_NOT_FOUND` | `false` | Run `xhs versions <name>`; `details.availableVersions` lists valid versions. |
 | `INVALID_WORKFLOW_SOURCE` | `false` | Fix the reported syntax line or source-size issue, then retry. |
-| `MANIFEST_INVALID` | `false` | Do not execute. Repair or restore the manifest, then verify with `xhscli show`. |
-| `SOURCE_HASH_MISMATCH` | `false` | Do not execute. Repair or restore source or manifest, then verify with `xhscli show`. |
+| `MANIFEST_INVALID` | `false` | Do not execute. Repair or restore the manifest, then verify with `xhs show`. |
+| `SOURCE_HASH_MISMATCH` | `false` | Do not execute. Repair or restore source or manifest, then verify with `xhs show`. |
 | `STORE_IO_ERROR` | `false` | Check the operation, path, permissions, and OS code in `details`, then retry. |
 | `LOCK_TIMEOUT` | `true` | Retry after the active writer finishes; reduce concurrency if needed. |
 | `EXECUTOR_NOT_FOUND` | `false` | Configure an existing executor command or entry path from `details.executor`. |
@@ -168,21 +168,21 @@ Every error object contains stable `code`, concise `message`, `stage`, boolean `
 ## Commands
 
 ```sh
-xhscli list
-xhscli versions <name>
-xhscli show <name> [--version N]
-xhscli save <name> --file script.mjs \
+xhs list
+xhs versions <name>
+xhs show <name> [--version N]
+xhs save <name> --file script.mjs \
   [--description text] [--risk read|write] \
   [--tag <tag>]... [--params-schema file]
-xhscli replace <name> --version N --file script.mjs \
+xhs replace <name> --version N --file script.mjs \
   [--description text] [--risk read|write] \
   [--tag <tag>]... [--params-schema file]
-xhscli run <name> [--version N] \
+xhs run <name> [--version N] \
   [--params '<json>' | --params-file file] [--timeout-ms N] \
   [--confirm-write]
-xhscli help
-xhscli --help
-xhscli --version
+xhs help
+xhs --help
+xhs --version
 ```
 
 There is no output-mode switch. JSON is the only format for operational commands. Running without a command is a `USAGE_ERROR`; `help`, `--help`, and `--version` remain ordinary discovery output.
@@ -190,9 +190,9 @@ There is no output-mode switch. JSON is the only format for operational commands
 ### List, Versions, And Show
 
 ```sh
-xhscli list
-xhscli versions get-account-profile
-xhscli show get-account-profile --version 1
+xhs list
+xhs versions get-account-profile
+xhs show get-account-profile --version 1
 ```
 
 - `list.data` contains `{ storeRoot, workflows }`. Each workflow is its validated latest manifest plus stored `path`.
@@ -202,7 +202,7 @@ xhscli show get-account-profile --version 1
 ### Save
 
 ```sh
-xhscli save search-keyword-posts-comments \
+xhs save search-keyword-posts-comments \
   --file ./workflow.mjs \
   --description "Search Xiaohongshu by keyword and return posts, media, comments, and replies" \
   --risk read \
@@ -215,7 +215,7 @@ xhscli save search-keyword-posts-comments \
 ### Replace
 
 ```sh
-xhscli replace search-keyword-posts-comments \
+xhs replace search-keyword-posts-comments \
   --version 1 \
   --file ./workflow.mjs \
   --description "Updated development baseline"
@@ -226,33 +226,33 @@ xhscli replace search-keyword-posts-comments \
 ### Run
 
 ```sh
-xhscli run check-session --params '{}'
+xhs run check-session --params '{}'
 
-xhscli run get-account-profile \
+xhs run get-account-profile \
   --params '{"limit":{"notes":3}}'
 
-xhscli run authorize-session --version 1 \
+xhs run authorize-session --version 1 \
   --params '{}' \
   --timeout-ms 180000
 
-xhscli run search-keyword-posts-comments --version 1 \
+xhs run search-keyword-posts-comments --version 1 \
   --params '{"keyword":"周末去哪玩"}' \
   --timeout-ms 180000
 
-xhscli run get-post-detail --version 1 \
+xhs run get-post-detail --version 1 \
   --params '{"postId":"<returned id>","searchKeyword":"周末去哪玩","limit":{"comments":2,"replies":2}}' \
   --timeout-ms 180000
 
-xhscli run list-note-drafts --version 1 \
+xhs run list-note-drafts --version 1 \
   --params '{"kind":"image","limit":{"drafts":10}}' \
   --timeout-ms 180000
 
-xhscli run delete-note-draft --version 1 \
+xhs run delete-note-draft --version 1 \
   --params '{"draftId":"<exact returned draft id>","kind":"image","dryRun":true}' \
   --timeout-ms 180000
 ```
 
-`xhscli` validates the stored source and passes its path to the executor. On success, `run.data` contains:
+`xhs` validates the stored source and passes its path to the executor. On success, `run.data` contains:
 
 ```json
 {
@@ -266,9 +266,9 @@ xhscli run delete-note-draft --version 1 \
 }
 ```
 
-`screenshot` is omitted when the executor does not provide it. The executor receives `--timeout-ms` when supplied. `xhscli` also enforces a parent-side hard timeout five seconds beyond that value to contain a hung executor.
+`screenshot` is omitted when the executor does not provide it. The executor receives `--timeout-ms` when supplied. `xhs` also enforces a parent-side hard timeout five seconds beyond that value to contain a hung executor.
 
-If the executor reports `ok: false`, exits unsuccessfully despite reporting success, or reports `RUN_TIMEOUT`, `xhscli` returns a structured error envelope. `WORKFLOW_EXECUTION_FAILED` details preserve the resolved workflow identity, exit code, signal, executor result, downstream error, bounded/redacted logs, `logsTruncated`, and optional screenshot context. `EXECUTOR_TIMEOUT` includes timeout settings and bounded stdout/stderr previews when the parent had to terminate the process.
+If the executor reports `ok: false`, exits unsuccessfully despite reporting success, or reports `RUN_TIMEOUT`, `xhs` returns a structured error envelope. `WORKFLOW_EXECUTION_FAILED` details preserve the resolved workflow identity, exit code, signal, executor result, downstream error, bounded/redacted logs, `logsTruncated`, and optional screenshot context. `EXECUTOR_TIMEOUT` includes timeout settings and bounded stdout/stderr previews when the parent had to terminate the process.
 
 Workflow business failures set `error.details.executorError.code` and a clear `error.details.executorError.message` that an agent can branch on without parsing prose. The saved read workflows use `AUTH_REQUIRED`, `CAPTCHA_REQUIRED`, `POST_NOT_FOUND`, `ACCOUNT_NOT_FOUND`, `INVALID_PROFILE_URL`, `DRAFT_STORAGE_UNAVAILABLE`, `DRAFT_READ_FAILED`, `QR_CODE_UNAVAILABLE`, `PAGE_CHANGED`, and `UNAVAILABLE` for actionable browser states. `check-session` returns expected login, verification, account-mismatch, and unavailable states as a successful structured result instead of treating them as crashes.
 
@@ -289,23 +289,23 @@ The CLI adds a separate authorization gate before executor launch. After resolvi
 Never pass `--confirm-write` on the agent's own initiative. It is permitted only after the owner explicitly approves the exact workflow, version, parameters, target, content, and side effect. `--confirm-write` authorizes execution; it does not bypass parameter checks, readiness checks, or post-action verification. Explicit `dryRun:true` may run without `--confirm-write`:
 
 ```sh
-xhscli run save-note-draft --version 1 \
+xhs run save-note-draft --version 1 \
   --params '{"title":"周末记录","content":"完整正文","tags":["周末去哪玩"],"media":["/absolute/image.png"],"dryRun":true}' \
   --timeout-ms 180000
 
-xhscli run delete-note-draft --version 1 \
+xhs run delete-note-draft --version 1 \
   --params '{"draftId":"<exact returned draft id>","kind":"image","dryRun":true}' \
   --timeout-ms 180000
 
-xhscli run edit-note --version 1 \
+xhs run edit-note --version 1 \
   --params '{"noteId":"<exact published note id>","title":"修正后的标题","content":"完整修正正文","tags":["AI"],"dryRun":true}' \
   --timeout-ms 180000
 
-xhscli run publish-note --version 1 \
+xhs run publish-note --version 1 \
   --params '{"title":"周末记录","content":"完整正文","tags":["周末去哪玩"],"media":["/absolute/image.png"],"dryRun":true}' \
   --timeout-ms 180000
 
-xhscli run reply-to-comment --version 1 \
+xhs run reply-to-comment --version 1 \
   --params '{"postId":"<exact post id>","searchKeyword":"<matching keyword>","commentId":"comment-<exact id>","replyText":"<exact reply>","dryRun":true}' \
   --timeout-ms 180000
 ```
@@ -322,24 +322,24 @@ Write workflows emit actionable business codes in `error.details.executorError.c
 With a local JavaScript executor checkout:
 
 ```sh
-xhscli --browser-code-tool /path/to/browser-code-tool/packages/cli/dist/index.js \
+xhs --browser-code-tool /path/to/browser-code-tool/packages/cli/dist/index.js \
   run search-keyword-posts-comments
 ```
 
 ## Agent Flow
 
-The repository copy of the DSH skill is [skills/xhscli/SKILL.md](skills/xhscli/SKILL.md). Install or refresh it with:
+The repository copy of the DSH skill is [skills/xhs/SKILL.md](skills/xhs/SKILL.md). Install or refresh it with:
 
 ```sh
-mkdir -p "${DSH_HOME:-$HOME/.dsh}/skills/xhscli"
-cp skills/xhscli/SKILL.md "${DSH_HOME:-$HOME/.dsh}/skills/xhscli/SKILL.md"
+mkdir -p "${DSH_HOME:-$HOME/.dsh}/skills/xhs"
+cp skills/xhs/SKILL.md "${DSH_HOME:-$HOME/.dsh}/skills/xhs/SKILL.md"
 ```
 
 Agents should:
 
-1. Discover with `xhscli list` and inspect `data.workflows`.
-2. Inspect risk, parameter schema, version, and source with `xhscli show <name> [--version N]`.
-3. Run with `xhscli run <name> [--version N] [--params <json> | --params-file <file>] [--timeout-ms <ms>]`. Use `dryRun:true` for write preflight. Add `--confirm-write` only with explicit owner approval for the exact action, target, contents, and side effect.
+1. Discover with `xhs list` and inspect `data.workflows`.
+2. Inspect risk, parameter schema, version, and source with `xhs show <name> [--version N]`.
+3. Run with `xhs run <name> [--version N] [--params <json> | --params-file <file>] [--timeout-ms <ms>]`. Use `dryRun:true` for write preflight. Add `--confirm-write` only with explicit owner approval for the exact action, target, contents, and side effect.
 4. On failure, branch on `error.code`, `error.retryable`, `error.hint`, and `error.details` instead of parsing prose.
 5. Never edit the Harness store directly or invoke `browser-code-tool` for a saved workflow.
 
@@ -347,87 +347,87 @@ Never place credentials in workflow source, parameters, metadata, logs, or error
 
 ## Migration And Current Baseline
 
-The Harness store is intentionally kept to these twelve distinct workflows at version 1: the seven read workflows `authorize-session`, `check-session`, `search-keyword-posts-comments`, `get-post-detail`, `get-account-info`, `get-account-profile`, and `list-note-drafts`; and the five write workflows `delete-note-draft`, `edit-note`, `save-note-draft`, `publish-note`, and `reply-to-comment`. Import or publish them with `xhscli save` using one complete ES module per workflow:
+The Harness store is intentionally kept to these twelve distinct workflows at version 1: the seven read workflows `authorize-session`, `check-session`, `search-keyword-posts-comments`, `get-post-detail`, `get-account-info`, `get-account-profile`, and `list-note-drafts`; and the five write workflows `delete-note-draft`, `edit-note`, `save-note-draft`, `publish-note`, and `reply-to-comment`. Import or publish them with `xhs save` using one complete ES module per workflow:
 
 ```sh
-xhscli save authorize-session \
+xhs save authorize-session \
   --file /tmp/xhs-authorize-session.mjs \
   --description "Open Xiaohongshu creator authorization in the persistent Playwright CLI Chrome profile, return only the cropped QR-code PNG when login is required, and report an authorized creator session without submitting credentials" \
   --risk read \
   --tag xiaohongshu --tag session --tag auth --tag qr \
   --params-schema migrations/authorize-session.params.schema.json
 
-xhscli save check-session \
+xhs save check-session \
   --file /tmp/xhs-check-session.mjs \
   --description "Check Xiaohongshu session readiness, login or verification state, and optional expected account profile id" \
   --risk read \
   --tag xiaohongshu --tag session --tag readiness --tag auth \
   --params-schema migrations/check-session.params.schema.json
 
-xhscli save search-keyword-posts-comments \
+xhs save search-keyword-posts-comments \
   --file /tmp/xhs-weekend-script.mjs \
   --description "Search Xiaohongshu by keyword and extract up to five unique posts with rich content, complete uncapped media, metrics, comments, replies, and limits for posts, comments, and replies" \
   --risk read \
   --tag xiaohongshu --tag search --tag comments --tag keyword \
   --params-schema migrations/xhs-weekend-script.params.schema.json
 
-xhscli save get-post-detail \
+xhs save get-post-detail \
   --file /tmp/xhs-get-post-detail.mjs \
   --description "Reopen exactly one known Xiaohongshu post from search results and return rich content, complete uncapped media, comments, and replies" \
   --risk read \
   --tag xiaohongshu --tag post --tag detail --tag comments --tag media \
   --params-schema migrations/get-post-detail.params.schema.json
 
-xhscli save get-account-profile \
+xhs save get-account-profile \
   --file /tmp/xhs-get-account-profile.mjs \
   --description "Read one Xiaohongshu profile and its recent notes with complete visible stats, metadata, and explicit note limits" \
   --risk read \
   --tag xiaohongshu --tag profile --tag account --tag notes \
   --params-schema migrations/get-account-profile.params.schema.json
 
-xhscli save get-account-info \
+xhs save get-account-info \
   --file /tmp/xhs-get-account-info.mjs \
   --description "Read identity fields for the currently logged-in Xiaohongshu account only, including account id, nickname, red id, avatar variants, bio, gender, profile location, IP location, and account state without notes, stats, comments, cookies, or access tokens" \
   --risk read \
   --tag xiaohongshu --tag account --tag info --tag identity \
   --params-schema migrations/get-account-info.params.schema.json
 
-xhscli save list-note-drafts \
+xhs save list-note-drafts \
   --file /tmp/xhs-list-note-drafts.mjs \
   --description "List every browser-local Xiaohongshu creator draft for the current account with complete title, content, tags, and uncapped media, explicit kind filtering, newest-first sorting, and draft pagination" \
   --risk read \
   --tag xiaohongshu --tag draft --tag list --tag media \
   --params-schema migrations/list-note-drafts.params.schema.json
 
-xhscli save delete-note-draft \
+xhs save delete-note-draft \
   --file /tmp/xhs-delete-note-draft.mjs \
   --description "Permanently delete exactly one browser-local Xiaohongshu creator draft by exact draftId and optional kind; dryRun defaults true and verifies the record and creator-center delete control without clicking, dryRun:false requires explicit owner approval plus --confirm-write, and never publishes or edits notes" \
   --risk write \
   --tag xiaohongshu --tag draft --tag delete --tag write \
   --params-schema migrations/delete-note-draft.params.schema.json
 
-xhscli save edit-note \
+xhs save edit-note \
   --file /tmp/xhs-edit-note.mjs \
   --description "Edit exactly one existing published Xiaohongshu image note identified by exact noteId, replacing title, complete content, and topics while preserving media; dryRun defaults true and verifies the exact edit page without changing text, dryRun:false requires explicit approval plus --confirm-write, and this is not for new publication, draft saves, media replacement, video, long-form content, or comments" \
   --risk write \
   --tag xiaohongshu --tag note --tag edit --tag update \
   --params-schema migrations/edit-note.params.schema.json
 
-xhscli save save-note-draft \
+xhs save save-note-draft \
   --file /tmp/xhs-save-note-draft.mjs \
   --description "Save one new unpublished image note in the Xiaohongshu creator center's browser-local draft box from required title, complete content, optional tags, and absolute local media; dryRun defaults true, dryRun:false never publishes, and this is not for immediate publishing, edits, video, long-form articles, or comments" \
   --risk write \
   --tag xiaohongshu --tag note --tag draft --tag media \
   --params-schema migrations/save-note-draft.params.schema.json
 
-xhscli save publish-note \
+xhs save publish-note \
   --file /tmp/xhs-publish-note.mjs \
   --description "Immediately publish one new image note in the Xiaohongshu creator center from required title, complete content, optional tags, and absolute local media; dryRun defaults true, dryRun:false is a public write requiring --confirm-write and owner approval, and this is not for draft save, edits, video, long-form content, or comments" \
   --risk write \
   --tag xiaohongshu --tag note --tag publish --tag media \
   --params-schema migrations/publish-note.params.schema.json
 
-xhscli save reply-to-comment \
+xhs save reply-to-comment \
   --file /tmp/xhs-reply-to-comment.mjs \
   --description "Reply once to one exact Xiaohongshu top-level comment or nested reply identified by postId, searchKeyword, exact commentId, and required replyText; dryRun defaults true and verifies the target without clicking or typing, dryRun:false is a public write requiring --confirm-write and owner approval, and this is not for top-level comments, likes, discovery, or approximate targets" \
   --risk write \
@@ -439,7 +439,7 @@ The optional `keyword`, `expandReplies`, and `limit` parameters for search are d
 
 Posts, top-level comments, and replies are the only limited collections. Every selected post returns its complete media collection: `media.returned` equals `media.total`, `media.truncated` is `false`, and no `media.limit` field is emitted. Each media item includes an absolute URL, index, type (`image`, `video`, or `live-photo`), media ID, poster/thumbnail URLs when exposed, dimensions, duration when available, and live-photo status, using `null` for genuinely absent metadata. Reply expansion completeness is reported separately from reply limit truncation.
 
-Authorized development iteration of an existing baseline uses `xhscli replace <name> --version N --file <script.mjs>` and preserves the version number. Normal changes should use `xhscli save` so history remains append-only.
+Authorized development iteration of an existing baseline uses `xhs replace <name> --version N --file <script.mjs>` and preserves the version number. Normal changes should use `xhs save` so history remains append-only.
 
 By default, the CLI stores data under `~/.dsh/browser-workflows/sites/xiaohongshu/workflows/`. No stored `workflow.mjs`, manifest, metadata, run output, or credential belongs in Git.
 

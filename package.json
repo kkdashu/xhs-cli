@@ -1,11 +1,11 @@
 {
-  "name": "xhscli",
+  "name": "xhs-cli",
   "version": "0.1.0",
   "description": "Versioned browser workflow manager and CLI for DeepSeek Harness",
   "type": "module",
   "license": "MIT",
   "bin": {
-    "xhscli": "./bin/xhscli.js"
+    "xhs": "./bin/xhs.js"
   },
   "exports": {
     ".": "./src/index.js"
@@ -19,7 +19,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "check": "node --check bin/xhscli.js && node --test",
+    "check": "node --check bin/xhs.js && node --test",
     "test": "node --test"
   },
   "engines": {

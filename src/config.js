@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
-import { XhscliError } from './errors.js'
+import { XhsError } from './errors.js'
 import { assertSafeSlug } from './utils.js'
 
 function firstNonEmpty(...values) {
@@ -27,21 +27,21 @@ export function resolveRuntimeConfig(options = {}) {
   const homeDirectory = env.HOME?.trim() ? resolve(cwd, env.HOME) : homedir()
   const dshHomeValue = firstNonEmpty(env.DSH_HOME) ?? join(homeDirectory, '.dsh')
   const dshHome = resolveUserPath(dshHomeValue, cwd, homeDirectory)
-  const storeRootValue = firstNonEmpty(options.storeRoot, env.XHSCLI_STORE_ROOT) ?? join(dshHome, 'browser-workflows')
+  const storeRootValue = firstNonEmpty(options.storeRoot, env.XHS_STORE_ROOT) ?? join(dshHome, 'browser-workflows')
   const storeRoot = resolveUserPath(storeRootValue, cwd, homeDirectory)
-  const site = assertSafeSlug(firstNonEmpty(options.site, env.XHSCLI_SITE) ?? 'xiaohongshu', 'site')
+  const site = assertSafeSlug(firstNonEmpty(options.site, env.XHS_SITE) ?? 'xiaohongshu', 'site')
   const browserCodeTool = expandHome(
     firstNonEmpty(options.browserCodeTool, env.BROWSER_CODE_TOOL_BIN) ?? 'browser-code-tool',
     homeDirectory,
   )
   const playwrightCli = firstNonEmpty(options.playwrightCli, env.PLAYWRIGHT_CLI_BIN) ?? 'playwright-cli'
   const playwrightSession = firstNonEmpty(options.playwrightSession, env.PLAYWRIGHT_CLI_SESSION) ?? 'xhs'
-  const chromeProfileValue = firstNonEmpty(options.chromeProfile, env.XHSCLI_CHROME_PROFILE)
+  const chromeProfileValue = firstNonEmpty(options.chromeProfile, env.XHS_CHROME_PROFILE)
     ?? join(dshHome, 'playwright', 'profiles', site)
   const chromeProfilePath = resolveUserPath(chromeProfileValue, cwd, homeDirectory)
 
   if (browserCodeTool === '') {
-    throw new XhscliError('INVALID_PARAMS', 'browser-code-tool command must not be empty', {
+    throw new XhsError('INVALID_PARAMS', 'browser-code-tool command must not be empty', {
       stage: 'validate_input',
       details: { field: 'browser-code-tool', reason: 'non_empty_required' },
     })
