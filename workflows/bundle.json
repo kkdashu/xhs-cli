@@ -1,0 +1,175 @@
+{
+  "schemaVersion": 1,
+  "site": "xiaohongshu",
+  "workflows": [
+    {
+      "name": "authorize-session",
+      "version": 1,
+      "source": "workflows/xiaohongshu/authorize-session.mjs",
+      "paramsSchema": "migrations/authorize-session.params.schema.json",
+      "description": "Open Xiaohongshu creator authorization in the persistent Playwright CLI Chrome profile, return only the cropped QR-code PNG when login is required, and report an authorized creator session without submitting credentials",
+      "risk": "read",
+      "tags": [
+        "xiaohongshu",
+        "session",
+        "auth",
+        "qr"
+      ]
+    },
+    {
+      "name": "check-session",
+      "version": 1,
+      "source": "workflows/xiaohongshu/check-session.mjs",
+      "paramsSchema": "migrations/check-session.params.schema.json",
+      "description": "Check Xiaohongshu session readiness, login or verification state, and optional expected account profile id",
+      "risk": "read",
+      "tags": [
+        "xiaohongshu",
+        "session",
+        "readiness",
+        "auth"
+      ]
+    },
+    {
+      "name": "search-keyword-posts-comments",
+      "version": 1,
+      "source": "workflows/xiaohongshu/search-keyword-posts-comments.mjs",
+      "paramsSchema": "migrations/xhs-weekend-script.params.schema.json",
+      "description": "Search Xiaohongshu by keyword and extract up to five unique posts with rich content, complete uncapped media, metrics, comments, replies, and limits for posts, comments, and replies",
+      "risk": "read",
+      "tags": [
+        "xiaohongshu",
+        "search",
+        "comments",
+        "keyword"
+      ]
+    },
+    {
+      "name": "get-post-detail",
+      "version": 1,
+      "source": "workflows/xiaohongshu/get-post-detail.mjs",
+      "paramsSchema": "migrations/get-post-detail.params.schema.json",
+      "description": "Reopen exactly one known Xiaohongshu post from search results and return rich content, complete uncapped media, comments, and replies",
+      "risk": "read",
+      "tags": [
+        "xiaohongshu",
+        "post",
+        "detail",
+        "comments",
+        "media"
+      ]
+    },
+    {
+      "name": "get-account-info",
+      "version": 1,
+      "source": "workflows/xiaohongshu/get-account-info.mjs",
+      "paramsSchema": "migrations/get-account-info.params.schema.json",
+      "description": "Read identity fields for the currently logged-in Xiaohongshu account only, including account id, nickname, red id, avatar variants, bio, gender, profile location, IP location, and account state without notes, stats, comments, cookies, or access tokens",
+      "risk": "read",
+      "tags": [
+        "xiaohongshu",
+        "account",
+        "info",
+        "identity"
+      ]
+    },
+    {
+      "name": "get-account-profile",
+      "version": 1,
+      "source": "workflows/xiaohongshu/get-account-profile.mjs",
+      "paramsSchema": "migrations/get-account-profile.params.schema.json",
+      "description": "Read one Xiaohongshu profile and its recent notes with complete visible stats, metadata, and explicit note limits",
+      "risk": "read",
+      "tags": [
+        "xiaohongshu",
+        "profile",
+        "account",
+        "notes"
+      ]
+    },
+    {
+      "name": "list-note-drafts",
+      "version": 1,
+      "source": "workflows/xiaohongshu/list-note-drafts.mjs",
+      "paramsSchema": "migrations/list-note-drafts.params.schema.json",
+      "description": "List every browser-local Xiaohongshu creator draft for the current account with complete title, content, tags, and uncapped media, explicit kind filtering, newest-first sorting, and draft pagination",
+      "risk": "read",
+      "tags": [
+        "xiaohongshu",
+        "draft",
+        "list",
+        "media"
+      ]
+    },
+    {
+      "name": "delete-note-draft",
+      "version": 1,
+      "source": "workflows/xiaohongshu/delete-note-draft.mjs",
+      "paramsSchema": "migrations/delete-note-draft.params.schema.json",
+      "description": "Permanently delete exactly one browser-local Xiaohongshu creator draft by exact draftId and optional kind; dryRun defaults true and verifies the record and creator-center delete control without clicking, dryRun:false requires explicit owner approval plus --confirm-write, and never publishes or edits notes",
+      "risk": "write",
+      "tags": [
+        "xiaohongshu",
+        "draft",
+        "delete",
+        "write"
+      ]
+    },
+    {
+      "name": "save-note-draft",
+      "version": 1,
+      "source": "workflows/xiaohongshu/save-note-draft.mjs",
+      "paramsSchema": "migrations/save-note-draft.params.schema.json",
+      "description": "Save one new unpublished image note draft in the Xiaohongshu creator center's browser-local draft box from required title, complete content, optional tags, and 1-18 absolute local media paths; dryRun defaults true and never publishes, dryRun:false requires --confirm-write and owner approval; do not use for immediate publication, edits, video, long-form articles, or comments",
+      "risk": "write",
+      "tags": [
+        "xiaohongshu",
+        "note",
+        "draft",
+        "media"
+      ]
+    },
+    {
+      "name": "publish-note",
+      "version": 1,
+      "source": "workflows/xiaohongshu/publish-note.mjs",
+      "paramsSchema": "migrations/publish-note.params.schema.json",
+      "description": "Immediately publish one new image note in the Xiaohongshu creator center from required title, complete content, optional tags, and 1-18 absolute local media paths; dryRun defaults true and performs a read-only preflight, dryRun:false is a public write requiring --confirm-write and owner approval; do not use for draft save, edits, video, long-form content, or comments",
+      "risk": "write",
+      "tags": [
+        "xiaohongshu",
+        "note",
+        "publish",
+        "media"
+      ]
+    },
+    {
+      "name": "edit-note",
+      "version": 1,
+      "source": "workflows/xiaohongshu/edit-note.mjs",
+      "paramsSchema": "migrations/edit-note.params.schema.json",
+      "description": "Edit exactly one existing published Xiaohongshu image note identified by exact noteId, replacing title, complete content, and topics while preserving media; dryRun defaults true and verifies the exact edit page without changing text, dryRun:false updates the existing public note and requires --confirm-write plus explicit owner approval; not for new publication, draft saves, media replacement, video, long-form content, or comments",
+      "risk": "write",
+      "tags": [
+        "xiaohongshu",
+        "note",
+        "edit",
+        "update"
+      ]
+    },
+    {
+      "name": "reply-to-comment",
+      "version": 1,
+      "source": "workflows/xiaohongshu/reply-to-comment.mjs",
+      "paramsSchema": "migrations/reply-to-comment.params.schema.json",
+      "description": "Reply once to one exact Xiaohongshu top-level comment or nested reply identified by required postId, searchKeyword, exact commentId, and replyText; dryRun defaults true and verifies the target without clicking or typing, dryRun:false is a public write requiring --confirm-write and owner approval; do not use for top-level comments, likes, discovery, or approximate targets",
+      "risk": "write",
+      "tags": [
+        "xiaohongshu",
+        "comment",
+        "reply",
+        "write"
+      ]
+    }
+  ]
+}

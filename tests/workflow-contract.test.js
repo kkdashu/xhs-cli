@@ -107,6 +107,25 @@ test('the real store contains exactly twelve unique v1 read and write workflows'
     assert.deepEqual(manifests[name].paramsSchema, fileSchema)
   }
 
+  const bundle = JSON.parse(await readFile(resolve('workflows/bundle.json'), 'utf8'))
+  assert.equal(bundle.schemaVersion, 1)
+  assert.equal(bundle.site, 'xiaohongshu')
+  assert.deepEqual(bundle.workflows.map(workflow => workflow.name).sort(), expectedWorkflowNames)
+  for (const workflow of bundle.workflows) {
+    const paths = workflowVersionPaths(workflow.name)
+    const bundledSource = await readFile(resolve(workflow.source))
+    const installedSource = await readFile(paths.workflowPath)
+    assert.equal(bundledSource.equals(installedSource), true, `${workflow.name} bundled source must match the installed baseline`)
+    assert.equal(workflow.version, manifests[workflow.name].version)
+    assert.equal(workflow.description, manifests[workflow.name].description)
+    assert.equal(workflow.risk, manifests[workflow.name].risk)
+    assert.deepEqual(workflow.tags, manifests[workflow.name].tags)
+    assert.deepEqual(
+      JSON.parse(await readFile(resolve(workflow.paramsSchema), 'utf8')),
+      manifests[workflow.name].paramsSchema,
+    )
+  }
+
   const searchPaths = workflowVersionPaths(searchWorkflowName)
   const searchManifest = manifests[searchWorkflowName]
   const searchLimit = searchManifest.paramsSchema?.properties?.limit

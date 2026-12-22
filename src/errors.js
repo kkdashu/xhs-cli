@@ -7,6 +7,7 @@ export const REQUIRED_ERROR_CODES = Object.freeze([
   'INVALID_WORKFLOW_SOURCE',
   'MANIFEST_INVALID',
   'SOURCE_HASH_MISMATCH',
+  'BUNDLED_WORKFLOW_CONFLICT',
   'STORE_IO_ERROR',
   'LOCK_TIMEOUT',
   'EXECUTOR_NOT_FOUND',
@@ -27,6 +28,7 @@ export const EXIT_CODES = Object.freeze({
   INVALID_WORKFLOW_SOURCE: 4,
   MANIFEST_INVALID: 4,
   SOURCE_HASH_MISMATCH: 4,
+  BUNDLED_WORKFLOW_CONFLICT: 4,
   STORE_IO_ERROR: 5,
   LOCK_TIMEOUT: 5,
   EXECUTOR_NOT_FOUND: 6,
@@ -82,6 +84,11 @@ export const ERROR_DEFINITIONS = Object.freeze({
     stage: 'validate_store',
     retryable: false,
     hint: 'Do not execute this workflow. Repair or restore the workflow source or manifest from a trusted copy, then verify the store with `xhs show`.',
+  }),
+  BUNDLED_WORKFLOW_CONFLICT: Object.freeze({
+    stage: 'install_bundled_workflows',
+    retryable: false,
+    hint: 'Inspect error.details.conflicts. Do not overwrite an existing different workflow version automatically; review the local workflow and update intentionally with `xhs replace` or `xhs save`.',
   }),
   STORE_IO_ERROR: Object.freeze({
     stage: 'access_store',

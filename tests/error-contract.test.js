@@ -68,6 +68,7 @@ test('required error codes have stable metadata, serialization, redaction, and e
   assert.equal(EXIT_CODES.USAGE_ERROR, 2)
   assert.equal(EXIT_CODES.WORKFLOW_NOT_FOUND, 3)
   assert.equal(EXIT_CODES.MANIFEST_INVALID, 4)
+  assert.equal(EXIT_CODES.BUNDLED_WORKFLOW_CONFLICT, 4)
   assert.equal(EXIT_CODES.STORE_IO_ERROR, 5)
   assert.equal(EXIT_CODES.EXECUTOR_NOT_FOUND, 6)
   assert.equal(EXIT_CODES.WORKFLOW_EXECUTION_FAILED, 7)
@@ -76,6 +77,7 @@ test('required error codes have stable metadata, serialization, redaction, and e
   assert.equal(ERROR_DEFINITIONS.EXECUTOR_TIMEOUT.retryable, true)
   assert.equal(ERROR_DEFINITIONS.MANIFEST_INVALID.retryable, false)
   assert.equal(ERROR_DEFINITIONS.SOURCE_HASH_MISMATCH.retryable, false)
+  assert.equal(ERROR_DEFINITIONS.BUNDLED_WORKFLOW_CONFLICT.retryable, false)
   assert.equal(ERROR_DEFINITIONS.APPROVAL_REQUIRED.retryable, false)
 
   const error = new XhsError('MANIFEST_INVALID', 'failed with Bearer abc.def.ghi', {

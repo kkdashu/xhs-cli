@@ -1,0 +1,557 @@
+const PUBLISH_IMAGE_URL = 'https://creator.xiaohongshu.com/publish/publish?source=official&from=tab_switch&target=image'
+const NOTE_MANAGER_URL = 'https://creator.xiaohongshu.com/new/note-manager?source=official'
+const MAX_TITLE_CHARS = 20
+const MAX_CONTENT_CHARS = 1000
+const MAX_TAGS = 10
+const MAX_TAG_CHARS = 30
+const MAX_MEDIA_FILES = 18
+const MAX_MEDIA_BYTES = 32 * 1024 * 1024
+const MEDIA_FORMATS = Object.freeze({
+  '.jpg': 'jpeg',
+  '.jpeg': 'jpeg',
+  '.png': 'png',
+  '.webp': 'webp',
+})
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const isAbsolutePath = (value) => value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)
+const extensionOf = (value) => {
+  const slash = Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\'))
+  const name = value.slice(slash + 1)
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot).toLowerCase() : ''
+}
+
+const codedError = (code, message, details = {}) => {
+  const error = new Error(message)
+  error.name = 'XiaohongshuWorkflowError'
+  error.code = code
+  error.details = details
+  return error
+}
+
+export const normalizeEditableText = (value) => String(value || '')
+  .replace(/\r\n?/g, '\n')
+  .replace(/\u00a0/g, ' ')
+  .replace(/\u200b/g, '')
+  .replace(/[ \t]+\n/g, '\n')
+  .replace(/\n[ \t]+/g, '\n')
+  .trim()
+
+export function normalizeNoteWriteParams(params) {
+  if (!params || typeof params !== 'object' || Array.isArray(params)) {
+    throw codedError('INVALID_PARAMS', 'Params must be an object with title, content, media, optional tags, and dryRun.')
+  }
+  if (params.dryRun !== undefined && typeof params.dryRun !== 'boolean') {
+    throw codedError('INVALID_PARAMS', 'dryRun must be a boolean when provided; omit it or pass true for a read-only preflight.')
+  }
+  if (typeof params.title !== 'string' || !params.title.trim()) {
+    throw codedError('INVALID_PARAMS', 'title must be a non-empty string of at most 20 characters.')
+  }
+  const title = params.title.trim()
+  if (title.length > MAX_TITLE_CHARS) {
+    throw codedError('INVALID_PARAMS', 'title must be at most 20 characters; shorten it and retry.')
+  }
+  if (typeof params.content !== 'string' || !params.content.trim()) {
+    throw codedError('INVALID_PARAMS', 'content must be a non-empty complete note body of at most 1000 characters.')
+  }
+  if (params.content.length > MAX_CONTENT_CHARS) {
+    throw codedError('INVALID_PARAMS', 'content must be at most 1000 characters; shorten it and retry.')
+  }
+
+  let tags = []
+  if (params.tags !== undefined) {
+    if (!Array.isArray(params.tags) || params.tags.length > MAX_TAGS) {
+      throw codedError('INVALID_PARAMS', 'tags must be an array of at most 10 topic strings without a leading #.')
+    }
+    const seen = new Set()
+    tags = params.tags.map((rawTag, index) => {
+      if (typeof rawTag !== 'string') {
+        throw codedError('INVALID_PARAMS', 'tags[' + index + '] must be a non-empty string without a leading #.')
+      }
+      const tag = rawTag.trim()
+      if (!tag || tag.startsWith('#') || /[\r\n]/.test(tag) || tag.length > MAX_TAG_CHARS) {
+        throw codedError('INVALID_PARAMS', 'tags[' + index + '] must be 1-30 characters, contain no line break, and omit the leading #.')
+      }
+      if (seen.has(tag)) {
+        throw codedError('INVALID_PARAMS', 'tags must be unique; remove duplicate topic "' + tag + '".')
+      }
+      seen.add(tag)
+      return tag
+    })
+  }
+
+  if (!Array.isArray(params.media) || params.media.length === 0) {
+    throw codedError('MEDIA_REQUIRED', 'media must contain at least one absolute local JPG, JPEG, PNG, or WebP path; nothing was published.')
+  }
+  if (params.media.length > MAX_MEDIA_FILES) {
+    throw codedError('INVALID_MEDIA_PATH', 'media may contain at most 18 images; reduce the list and retry.')
+  }
+  const media = params.media.map((path, index) => {
+    if (typeof path !== 'string' || !path.trim() || !isAbsolutePath(path)) {
+      throw codedError('INVALID_MEDIA_PATH', 'media[' + index + '] must be an absolute local file path; nothing was published.')
+    }
+    return path
+  })
+
+  return {
+    title,
+    content: params.content,
+    tags,
+    media,
+    dryRun: params.dryRun !== false,
+  }
+}
+
+const hasValidSignature = (format, bytes) => {
+  if (format === 'jpeg') return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+  if (format === 'png') {
+    const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    return bytes.length >= png.length && png.every((value, index) => bytes[index] === value)
+  }
+  if (format === 'webp') {
+    return bytes.length >= 12
+      && bytes.subarray(0, 4).toString('ascii') === 'RIFF'
+      && bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+  }
+  return false
+}
+
+export async function validateLocalMedia(media) {
+  const { open, stat } = await import('node:fs/promises')
+  const files = []
+  for (let index = 0; index < media.length; index += 1) {
+    const path = media[index]
+    const format = MEDIA_FORMATS[extensionOf(path)]
+    if (!format) {
+      throw codedError('INVALID_MEDIA_PATH', 'media[' + index + '] must use .jpg, .jpeg, .png, or .webp: ' + path, { path, reason: 'unsupported_format' })
+    }
+    let info
+    try {
+      info = await stat(path)
+    } catch (error) {
+      const reason = error?.code === 'ENOENT' ? 'file_not_found' : 'file_inaccessible'
+      throw codedError('INVALID_MEDIA_PATH', 'Cannot read media[' + index + '] at ' + path + ' (' + reason + '); pass an existing readable absolute file path.', { path, reason })
+    }
+    if (!info.isFile()) {
+      throw codedError('INVALID_MEDIA_PATH', 'media[' + index + '] is not a regular file: ' + path, { path, reason: 'not_file' })
+    }
+    if (info.size <= 0 || info.size > MAX_MEDIA_BYTES) {
+      throw codedError('INVALID_MEDIA_PATH', 'media[' + index + '] must be nonzero and at most 32 MiB: ' + path, { path, bytes: info.size, maxBytes: MAX_MEDIA_BYTES, reason: 'invalid_size' })
+    }
+    let handle
+    try {
+      handle = await open(path, 'r')
+      const buffer = Buffer.alloc(12)
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+      if (!hasValidSignature(format, buffer.subarray(0, bytesRead))) {
+        throw codedError('INVALID_MEDIA_PATH', 'media[' + index + '] does not contain valid ' + format.toUpperCase() + ' image bytes: ' + path, { path, reason: 'invalid_signature' })
+      }
+    } catch (error) {
+      if (error?.code === 'INVALID_MEDIA_PATH') throw error
+      throw codedError('INVALID_MEDIA_PATH', 'Could not validate media[' + index + '] at ' + path + '; verify it is a readable image file.', { path, reason: 'read_failed' })
+    } finally {
+      await handle?.close().catch(() => undefined)
+    }
+    files.push({ index, path, format, bytes: info.size })
+  }
+  return files
+}
+
+const inspectCreatorSurface = (page) => page.evaluate(() => {
+  const text = String(document.body?.innerText || '')
+  const verificationText = (text.match(/请完成安全验证|拖动滑块完成验证|人机验证|安全验证/) || [])[0] || null
+  const accessText = (text.match(/无权限|暂无权限|没有权限|请先开通创作者|申请成为创作者|账号.*受限/) || [])[0] || null
+  const loginText = (text.match(/扫码登录|手机号登录|请登录后继续|登录后发布/) || [])[0] || null
+  const input = document.querySelector('input.upload-input[type="file"]')
+  const accept = input?.getAttribute('accept') || ''
+  const draftMatch = text.match(/草稿箱\((\d+)\)/)
+  return {
+    url: location.href,
+    title: document.title || '',
+    host: location.hostname,
+    pathname: location.pathname,
+    verificationText,
+    accessText,
+    loginText,
+    loginUrl: /\/(?:login|signin|passport)(?:\/|$)/i.test(location.pathname),
+    hasImageUpload: !!input && /jpg|jpeg|png|webp/i.test(accept),
+    hasImageTab: /target=image/.test(location.search) || text.includes('上传图文'),
+    hasDraftBox: !!document.querySelector('.draft-title-box'),
+    draftCount: draftMatch ? Number(draftMatch[1]) : null,
+    bodyLength: text.length,
+  }
+})
+
+const waitForCreatorSurface = async (page) => {
+  let state = null
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    state = await inspectCreatorSurface(page)
+    if (state.verificationText || state.accessText || state.loginText || state.loginUrl || state.hasImageUpload) return state
+    await sleep(500)
+  }
+  return state
+}
+
+const assertCreatorAccess = async (page, phase) => {
+  const state = await inspectCreatorSurface(page)
+  if (state.verificationText) {
+    throw codedError('CAPTCHA_REQUIRED', 'Xiaohongshu verification is required during ' + phase + '; complete it in Playwright CLI Chrome, then retry publish-note.')
+  }
+  if (state.loginUrl || state.loginText) {
+    throw codedError('AUTH_REQUIRED', 'Run authorize-session and send only its QR image to the owner for scanning, or log in to the Xiaohongshu creator center in Playwright CLI Chrome, then retry publish-note during ' + phase + '.')
+  }
+  if (state.accessText || (state.host !== 'creator.xiaohongshu.com' && state.bodyLength > 0)) {
+    throw codedError('CREATOR_ACCESS_REQUIRED', 'This Xiaohongshu account cannot access the creator center; verify creator access in Playwright CLI Chrome before retrying publish-note.')
+  }
+  return state
+}
+
+const assertPublishSurfaceReady = async (page, phase) => {
+  const state = await waitForCreatorSurface(page)
+  if (state.verificationText) {
+    throw codedError('CAPTCHA_REQUIRED', 'Xiaohongshu verification is required during ' + phase + '; complete it in Playwright CLI Chrome, then retry publish-note.')
+  }
+  if (state.loginUrl || state.loginText) {
+    throw codedError('AUTH_REQUIRED', 'Run authorize-session and send only its QR image to the owner for scanning, or log in to the Xiaohongshu creator center in Playwright CLI Chrome, then retry publish-note during ' + phase + '.')
+  }
+  if (state.accessText || (state.host !== 'creator.xiaohongshu.com' && state.bodyLength > 0)) {
+    throw codedError('CREATOR_ACCESS_REQUIRED', 'This Xiaohongshu account cannot publish from the creator center; verify creator access in Playwright CLI Chrome before retrying publish-note.')
+  }
+  if (!state.hasImageUpload || !state.hasImageTab) {
+    throw codedError('PAGE_CHANGED', 'The creator-center image-note upload surface was not available during ' + phase + '; inspect the Xiaohongshu UI and repair publish-note@1 before retrying.')
+  }
+  return state
+}
+
+const waitForEditor = async (page) => {
+  let state = null
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    state = await page.evaluate(() => {
+      const title = document.querySelector('input[placeholder="填写标题会有更多赞哦"]')
+      const editor = document.querySelector('.tiptap-container .ProseMirror[contenteditable="true"]')
+      const host = document.querySelector('xhs-publish-btn')
+      const text = String(document.body?.innerText || '')
+      const enabled = (name) => !host?.hasAttribute(name) || host.getAttribute(name) !== 'false'
+      const disabled = (name) => !!host?.hasAttribute(name) && host.getAttribute(name) !== 'false'
+      return {
+        hasTitle: !!title,
+        hasEditor: !!editor,
+        hasActionHost: !!host,
+        publishEnabled: !!host && enabled('is-publish') && !disabled('submit-disabled') && !disabled('submit-loading'),
+        uploadBusy: /上传中|正在上传|处理中/.test(text),
+        uploadFailed: /图片上传失败|图片处理失败/.test(text),
+      }
+    })
+    if (state.uploadFailed) {
+      throw codedError('PUBLISH_FAILED', 'The creator center reported an image upload failure; verify the local media and retry publish-note only after a fresh owner approval.')
+    }
+    if (state.hasTitle && state.hasEditor && state.hasActionHost && state.publishEnabled && !state.uploadBusy) return state
+    await sleep(500)
+  }
+  throw codedError('PAGE_CHANGED', 'The image-note editor did not mount after media selection; inspect the creator-center UI and repair publish-note@1 before retrying.')
+}
+
+const waitForTopicSelection = async (page, tag) => {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const position = await page.evaluate((expected) => {
+      const root = document.getElementById('creator-editor-topic-container')
+      if (!root) return null
+      const target = Array.from(root.querySelectorAll('.item')).find((item) => {
+        return Array.from(item.querySelectorAll('span')).some((span) => (span.textContent || '').trim() === '#' + expected)
+      })
+      if (!target) return null
+      target.scrollIntoView({ block: 'nearest' })
+      const rect = target.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return null
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    }, tag)
+    if (position) return position
+    await sleep(250)
+  }
+  return null
+}
+
+const insertTags = async (page, tags) => {
+  for (const tag of tags) {
+    await page.click('#topicBtn')
+    await page.keyboard.type(tag)
+    const position = await waitForTopicSelection(page, tag)
+    if (!position) {
+      throw codedError('INVALID_TAGS', 'Topic "' + tag + '" was not selectable in Xiaohongshu topic suggestions; use an existing exact topic or remove it before retrying publish-note.')
+    }
+    await page.cdp('Input.dispatchMouseEvent', {
+      type: 'mousePressed', x: position.x, y: position.y, button: 'left', clickCount: 1,
+    })
+    await page.cdp('Input.dispatchMouseEvent', {
+      type: 'mouseReleased', x: position.x, y: position.y, button: 'left', clickCount: 1,
+    })
+    try {
+      await page.waitForFunction((expected) => {
+        return Array.from(document.querySelectorAll('.tiptap-container .ProseMirror .tiptap-topic')).some((el) => {
+          try {
+            return JSON.parse(el.getAttribute('data-topic') || '{}')?.name === expected
+          } catch {
+            return String(el.textContent || '').replace(/\s+/g, ' ').trim().replace(/^#/, '') === expected
+          }
+        })
+      }, tag, { timeout: 5000 })
+    } catch {
+      throw codedError('INVALID_TAGS', 'Topic "' + tag + '" did not resolve to an exact editor topic after selection; remove or correct it and retry publish-note only after fresh owner approval.')
+    }
+  }
+}
+
+const moveEditorCaretToEnd = async (page) => {
+  await page.focus('.tiptap-container .ProseMirror')
+  const selectAll = await page.evaluate(() => /Mac|iPhone|iPad/i.test(navigator.platform) ? 'Meta+A' : 'Control+A')
+  await page.keyboard.press(selectAll)
+  await page.keyboard.press('ArrowRight')
+}
+
+const verifyFilledForm = async (page, normalized) => page.evaluate(({ title, content, tags }) => {
+  const normalize = (value) => String(value || '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\u00a0/g, ' ')
+    .replace(/\u200b/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .trim()
+  const titleInput = document.querySelector('input[placeholder="填写标题会有更多赞哦"]')
+  const editor = document.querySelector('.tiptap-container .ProseMirror')
+  const observedContent = Array.from(editor?.children || []).map((block) => {
+    const clone = block.cloneNode(true)
+    for (const topic of Array.from(clone.querySelectorAll('.tiptap-topic'))) {
+      const previous = topic.previousSibling
+      if (previous?.nodeType === Node.TEXT_NODE && previous.textContent.endsWith('\u00a0')) {
+        previous.textContent = previous.textContent.slice(0, -1)
+        if (!previous.textContent) previous.remove()
+      }
+      const next = topic.nextSibling
+      if (next?.nodeType === Node.TEXT_NODE && next.textContent.startsWith('\u00a0')) {
+        next.textContent = next.textContent.slice(1)
+        if (!next.textContent) next.remove()
+      }
+      topic.remove()
+    }
+    return String(clone.textContent || '')
+  }).join('\n')
+  const topicElements = Array.from(editor?.querySelectorAll('.tiptap-topic') || [])
+  const topics = topicElements.map((el) => {
+    try {
+      return JSON.parse(el.getAttribute('data-topic') || '{}')?.name || null
+    } catch {
+      return null
+    }
+  }).filter(Boolean)
+  const lastTopic = topicElements[topicElements.length - 1]
+  let tagsAtEnd = true
+  if (lastTopic && editor) {
+    const trailingRange = document.createRange()
+    trailingRange.setStartAfter(lastTopic)
+    trailingRange.setEnd(editor, editor.childNodes.length)
+    tagsAtEnd = normalize(trailingRange.cloneContents().textContent).replace(/\s/g, '') === ''
+  }
+  return {
+    title: normalize(titleInput?.value) === normalize(title),
+    content: normalize(observedContent) === normalize(content),
+    tags: topics.length === tags.length && tags.every((tag) => topics.includes(tag)),
+    tagsAtEnd,
+    observedTags: topics,
+  }
+}, normalized)
+
+const readManagerNotes = (page) => page.evaluate(() => {
+  return Array.from(document.querySelectorAll('.note-card')).map((card) => {
+    let noteId = card.getAttribute('data-note-id') || card.getAttribute('data-id') || null
+    try {
+      const impression = JSON.parse(card.getAttribute('data-impression') || '{}')
+      noteId = impression?.noteTarget?.value?.noteId || impression?.noteId || noteId
+    } catch {
+      // Keep explicit data attributes when analytics JSON is absent.
+    }
+    const href = card.querySelector('a[href]')?.getAttribute('href') || ''
+    const hrefMatch = href.match(/\/(?:explore|note)\/([0-9a-zA-Z]+)/)
+    if (!noteId && hrefMatch) noteId = hrefMatch[1]
+    return {
+      noteId: typeof noteId === 'string' && noteId.trim() ? noteId.trim() : null,
+      title: String(card.querySelector('.note-card__title')?.innerText || '').replace(/\s+/g, ' ').trim() || null,
+      status: String(card.querySelector('.note-card__status')?.innerText || '').replace(/\s+/g, ' ').trim() || null,
+    }
+  })
+})
+
+const waitForManagerNotes = async (page) => {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    await assertCreatorAccess(page, 'note-manager verification')
+    const notes = await readManagerNotes(page)
+    const managerReady = await page.evaluate(() => /全部\s*\d+/.test(document.body?.innerText || ''))
+    if (managerReady || notes.length > 0) return notes
+    await sleep(500)
+  }
+  throw codedError('PUBLISH_FAILED', 'The creator note manager did not render, so publication could not be verified; inspect Playwright CLI Chrome before retrying publish-note.')
+}
+
+const dispatchPublish = async (page) => page.evaluate(() => {
+  const host = document.querySelector('xhs-publish-btn')
+  if (!host) return { dispatched: false, reason: 'missing_action_host' }
+  const enabled = (name) => !host.hasAttribute(name) || host.getAttribute(name) !== 'false'
+  const disabled = (name) => host.hasAttribute(name) && host.getAttribute(name) !== 'false'
+  if (!enabled('is-publish')) return { dispatched: false, reason: 'publish_unavailable' }
+  if (disabled('submit-disabled') || disabled('submit-loading')) return { dispatched: false, reason: 'publish_disabled' }
+  host.dispatchEvent(new CustomEvent('publish', { bubbles: true, composed: true }))
+  return { dispatched: true }
+})
+
+const waitForPublishSignal = async (page) => {
+  let sawConfirmation = false
+  let lastFailure = null
+  for (let attempt = 0; attempt < 360; attempt += 1) {
+    const state = await page.evaluate(() => {
+      const text = String(document.body?.innerText || '')
+      const visible = (el) => {
+        const rect = el.getBoundingClientRect()
+        const style = getComputedStyle(el)
+        return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0'
+      }
+      const modal = Array.from(document.querySelectorAll('.d-modal, [role="dialog"], .creator-modal-style'))
+        .find((el) => visible(el) && /确认|确定|继续发布|仍要发布/.test(el.innerText || '') && /发布/.test(el.innerText || ''))
+      return {
+        url: location.href,
+        pathname: location.pathname,
+        successText: (text.match(/发布成功|笔记已发布|发布完成/) || [])[0] || null,
+        failureText: (text.match(/发布失败|标题不能为空|正文.*为空|内容.*违规|敏感词|绑定手机号[^。\n]*|最多添加10个话题/) || [])[0] || null,
+        confirmationVisible: !!modal,
+      }
+    })
+    if (state.successText || state.pathname.includes('/note-manager') || state.pathname.includes('/success')) return state
+    if (state.failureText) lastFailure = state.failureText
+    if (state.confirmationVisible) sawConfirmation = true
+    if (state.failureText && !state.confirmationVisible) {
+      throw codedError('PUBLISH_FAILED', 'Xiaohongshu rejected publication: ' + state.failureText + '; correct the content and retry publish-note only after fresh owner approval.')
+    }
+    if (sawConfirmation && attempt >= 24) {
+      throw codedError('PUBLISH_FAILED', 'Xiaohongshu displayed an additional publication confirmation; publish-note did not auto-confirm it. Have the owner review and confirm the platform prompt, then retry only with fresh approval.')
+    }
+    await sleep(500)
+  }
+  const suffix = lastFailure ? ' Last visible error: ' + lastFailure + '.' : ''
+  throw codedError('PUBLISH_FAILED', 'No verified Xiaohongshu publication state appeared within the wait window; inspect creator center before retrying publish-note.' + suffix)
+}
+
+const mediaSummary = (files) => ({
+  provided: files.length,
+  maxFiles: MAX_MEDIA_FILES,
+  maxBytesPerFile: MAX_MEDIA_BYTES,
+  items: files.map((file) => ({ path: file.path, format: file.format, bytes: file.bytes })),
+})
+
+export default async function run({ page, params, log }) {
+  const normalized = normalizeNoteWriteParams(params)
+  const files = await validateLocalMedia(normalized.media)
+  if (normalized.dryRun) {
+    await page.goto(PUBLISH_IMAGE_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    const surface = await assertPublishSurfaceReady(page, 'dry-run preflight')
+    log('dry run validated creator image-note publish surface and local media=' + files.length)
+    return {
+      status: 'dry_run',
+      source: 'xiaohongshu-publish-note',
+      dryRun: true,
+      ready: true,
+      actionRequired: 'none',
+      target: {
+        site: 'xiaohongshu',
+        surface: 'creator_center_image_note_publish',
+        url: PUBLISH_IMAGE_URL,
+        publicSideEffect: true,
+      },
+      form: {
+        type: 'image_note',
+        title: { required: true, maxChars: MAX_TITLE_CHARS, length: normalized.title.length },
+        content: { required: true, maxChars: MAX_CONTENT_CHARS, length: normalized.content.length },
+        tags: { provided: normalized.tags.length, max: MAX_TAGS, values: normalized.tags },
+        media: mediaSummary(files),
+        currentDraftCount: surface.draftCount,
+      },
+      editorMounted: false,
+      wouldExecute: {
+        action: 'publish_image_note_immediately',
+        fields: ['title', 'content', 'tags', 'media'],
+        publicSideEffect: true,
+        createsDraftOnly: false,
+      },
+      hint: 'Review the exact title, content, tags, media, target, and immediate public effect; rerun with dryRun:false and --confirm-write only after explicit owner approval.',
+    }
+  }
+
+  await page.goto(NOTE_MANAGER_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  const baselineNotes = await waitForManagerNotes(page)
+  const baselineIds = new Set(baselineNotes.map((note) => note.noteId).filter(Boolean))
+
+  await page.goto(PUBLISH_IMAGE_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await assertPublishSurfaceReady(page, 'pre-upload check')
+  await page.setInputFiles('input.upload-input', normalized.media)
+  await waitForEditor(page)
+  await page.fill('input[placeholder="填写标题会有更多赞哦"]', normalized.title)
+  await page.fill('.tiptap-container .ProseMirror', normalized.content)
+  await moveEditorCaretToEnd(page)
+  if (normalized.tags.length > 0) await insertTags(page, normalized.tags)
+
+  const verifiedForm = await verifyFilledForm(page, normalized)
+  if (!verifiedForm.title || !verifiedForm.content || !verifiedForm.tags || !verifiedForm.tagsAtEnd) {
+    throw codedError(
+      'PAGE_CHANGED',
+      'The creator-center editor did not verify the exact title, content, and topics before publishing; repair publish-note@1 before retrying.',
+      { verification: verifiedForm },
+    )
+  }
+
+  const dispatched = await dispatchPublish(page)
+  if (!dispatched.dispatched) {
+    throw codedError('PUBLISH_FAILED', 'The creator-center publish control was not available (' + dispatched.reason + '); verify upload completion and retry publish-note only after fresh owner approval.')
+  }
+
+  const signal = await waitForPublishSignal(page)
+  await page.goto(NOTE_MANAGER_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  const afterNotes = await waitForManagerNotes(page)
+  const published = afterNotes.find((note) => note.noteId
+    && !baselineIds.has(note.noteId)
+    && note.title === normalized.title) || null
+  if (!published?.noteId) {
+    throw codedError('PUBLISH_FAILED', 'Xiaohongshu reported a publication signal, but the new note title/id was not verified in the creator note manager; inspect the account before retrying publish-note.')
+  }
+
+  log('published and manager-verified image note id=' + published.noteId)
+  return {
+    status: 'published',
+    source: 'xiaohongshu-publish-note',
+    dryRun: false,
+    verified: true,
+    publication: {
+      id: published.noteId,
+      url: 'https://www.xiaohongshu.com/explore/' + encodeURIComponent(published.noteId),
+      title: published.title,
+      status: 'published',
+      immediatePublicSideEffect: true,
+    },
+    form: {
+      type: 'image_note',
+      titleChars: normalized.title.length,
+      contentChars: normalized.content.length,
+      tags: normalized.tags,
+      media: mediaSummary(files),
+    },
+    verification: {
+      method: 'creator_note_manager',
+      managerUrl: NOTE_MANAGER_URL,
+      successSignal: signal.successText || 'note_manager_visible',
+      titleMatched: published.title === normalized.title,
+      noteId: published.noteId,
+      isNewAgainstBaseline: !baselineIds.has(published.noteId),
+      baselineMatchingIds: baselineNotes.filter((note) => note.title === normalized.title && note.noteId).map((note) => note.noteId),
+      managerStatus: published.status,
+      visibleAfterPublish: true,
+    },
+  }
+}

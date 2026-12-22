@@ -30,6 +30,7 @@
   "files": [
     "bin",
     "src",
+    "workflows",
     "skills",
     "migrations",
     "README.md",

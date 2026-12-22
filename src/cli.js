@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { installBundledWorkflows } from './bundled-workflows.js'
 import { executeWorkflow } from './browser-executor.js'
 import { resolveRuntimeConfig } from './config.js'
 import {
@@ -19,7 +20,7 @@ import { SAFE_SLUG_PATTERN, parseVersion } from './utils.js'
 const PACKAGE_VERSION = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 ).version
-const SUPPORTED_COMMANDS = ['list', 'versions', 'show', 'save', 'replace', 'run', 'help']
+const SUPPORTED_COMMANDS = ['list', 'versions', 'show', 'save', 'replace', 'install', 'run', 'help']
 const GLOBAL_OPTIONS = [
   'store-root',
   'site',
@@ -35,6 +36,7 @@ const COMMAND_OPTIONS = {
   show: ['version'],
   save: ['file', 'description', 'risk', 'tag', 'params-schema'],
   replace: ['version', 'file', 'description', 'risk', 'tag', 'params-schema'],
+  install: [],
   run: ['version', 'params', 'params-file', 'timeout-ms', 'confirm-write'],
   help: [],
 }
@@ -83,6 +85,7 @@ Usage:
   xhs [global options] show <name> [--version N]
   xhs [global options] save <name> --file <script.mjs> [options]
   xhs [global options] replace <name> --version N --file <script.mjs> [options]
+  xhs [global options] install
   xhs [global options] run <name> [--version N] [--params <json> | --params-file <file>] [--timeout-ms <ms>] [--confirm-write]
   xhs --help
   xhs --version
@@ -97,6 +100,10 @@ Replace:
   Updates --version N from one replacement ES module and preserves its number.
   Omitted metadata options preserve existing description, risk, tags, and schema.
   This is an explicit development-time escape hatch; save remains append-only.
+
+Install:
+  Installs every bundled workflow into the configured Harness store. Matching
+  versions are skipped and differing installed versions return a conflict.
 
 Run:
   --confirm-write            Authorize a non-dry-run write workflow after exact
@@ -421,6 +428,11 @@ async function dispatch(parsed) {
       site: config.site,
       data: { storeRoot: result.storeRoot, workflows: result.workflows },
     }
+  }
+
+  if (command === 'install') {
+    const installed = await installBundledWorkflows(manager)
+    return { command, site: config.site, data: installed }
   }
 
   const name = positionals[1]

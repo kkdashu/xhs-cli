@@ -1,13 +1,13 @@
 ---
 name: xhs
-description: Use when discovering, inspecting, saving, replacing, versioning, or running saved Xiaohongshu browser workflows through the DeepSeek Harness workflow manager.
+description: Use when installing, discovering, inspecting, saving, replacing, versioning, or running saved Xiaohongshu browser workflows through the DeepSeek Harness workflow manager.
 ---
 
 # xhs
 
 Use `xhs` as the only interface to stored browser workflows. Do not invent workflow paths, edit files under `$DSH_HOME/browser-workflows`, or invoke `browser-code-tool` directly for a saved workflow.
 
-The current Harness store contains twelve distinct Xiaohongshu workflows, each at version 1. Discover the live inventory with `xhs list` rather than assuming a workflow or version exists:
+The `xhs-cli` repository bundles twelve distinct Xiaohongshu workflows, each at version 1. On a fresh checkout run `xhs install` to populate the configured Harness store, then discover the live inventory with `xhs list` rather than assuming a workflow or version exists:
 
 - **`authorize-session`** opens the Xiaohongshu creator login in the persistent Playwright CLI Chrome profile and verifies authorization. When login is required it returns `authorization_required`, `actionRequired: "scan_qr"`, and only the cropped QR element PNG in `qrCode.dataUrl`; it never returns a full-page screenshot or enters credentials. Send only the QR image to the owner, keep the Playwright CLI session open, then rerun `authorize-session` after scanning.
 - **`check-session`** checks readiness, login or verification state, and an optional expected profile id. Expected states such as `login_required`, `verification_required`, and `account_mismatch` are structured success results, not crashes.
@@ -62,15 +62,18 @@ Always branch on `ok`, `error.code`, `error.retryable`, `error.hint`, and `error
 
 ## Discover And Inspect
 
-1. **List:** run `xhs list`. Read `data.workflows` and each workflow's `name`, latest `version`, `description`, `risk`, and optional `paramsSchema`.
-2. **Versions:** run `xhs versions <name>` when history matters. Inspect `data.versions`.
-3. **Show:** run `xhs show <name>` or `xhs show <name> --version N`. Inspect `data.manifest`, `data.sourceSha256`, `data.path`, `data.manifestPath`, `risk`, `paramsSchema`, and `source` before execution. Do not silently run a workflow whose `risk` is incompatible with the task.
+1. **Install:** run `xhs install` when the store is empty or missing bundled workflows. Matching installed versions are skipped; differing versions return `BUNDLED_WORKFLOW_CONFLICT` and are never overwritten.
+2. **List:** run `xhs list`. Read `data.workflows` and each workflow's `name`, latest `version`, `description`, `risk`, and optional `paramsSchema`.
+3. **Versions:** run `xhs versions <name>` when history matters. Inspect `data.versions`.
+4. **Show:** run `xhs show <name>` or `xhs show <name> --version N`. Inspect `data.manifest`, `data.sourceSha256`, `data.path`, `data.manifestPath`, `risk`, `paramsSchema`, and `source` before execution. Do not silently run a workflow whose `risk` is incompatible with the task.
 
 ## Run
 
 Run `xhs run <name>` and pin a reviewed version with `--version N`. Supply parameters with `--params '<json>'` or `--params-file <file>`, and set a budget with `--timeout-ms <ms>` when appropriate:
 
 ```sh
+xhs install
+
 xhs run check-session --version 1 --params '{}'
 
 xhs run authorize-session --version 1 \
@@ -140,7 +143,7 @@ Use the stable error contract and deterministic exit codes:
 
 - Exit `2`: `USAGE_ERROR`, `INVALID_WORKFLOW_NAME`, `INVALID_PARAMS`. Correct the option, slug, JSON, schema, or file path in `details`.
 - Exit `3`: `WORKFLOW_NOT_FOUND`, `VERSION_NOT_FOUND`. Run `xhs list` or `xhs versions <name>` and use `details.availableWorkflows` or `details.availableVersions`.
-- Exit `4`: `INVALID_WORKFLOW_SOURCE`, `MANIFEST_INVALID`, `SOURCE_HASH_MISMATCH`. Fix source syntax or repair/restore the store from a trusted copy. Never execute a workflow with invalid manifest or source integrity.
+- Exit `4`: `INVALID_WORKFLOW_SOURCE`, `MANIFEST_INVALID`, `SOURCE_HASH_MISMATCH`, `BUNDLED_WORKFLOW_CONFLICT`. Fix source syntax or repair/restore the store from a trusted copy. For a bundled conflict, inspect `details.conflicts` and never overwrite automatically. Never execute a workflow with invalid manifest or source integrity.
 - Exit `5`: `STORE_IO_ERROR`, `LOCK_TIMEOUT`. For `STORE_IO_ERROR`, inspect `details.operation`, `details.path`, and `details.osCode`. `LOCK_TIMEOUT` is retryable; retry after the active writer finishes, or reduce concurrency.
 - Exit `6`: `EXECUTOR_NOT_FOUND`, `EXECUTOR_SPAWN_FAILED`, `EXECUTOR_TIMEOUT`, `EXECUTOR_PROTOCOL_ERROR`. Inspect `details.executor` without exposing secrets. `EXECUTOR_TIMEOUT` is retryable with a larger timeout or smaller workflow scope. Protocol errors describe invalid or missing executor JSON through bounded previews.
 - Exit `7`: `WORKFLOW_EXECUTION_FAILED`. Inspect `details.executorError`, `details.result`, bounded `details.logs`, `details.logsTruncated`, workflow identity, exit code, and optional screenshot context. Retry only when the failure is transient; otherwise repair the workflow source and use `replace` when explicitly authorized.
@@ -162,6 +165,8 @@ For `WORKFLOW_EXECUTION_FAILED`, branch on `error.details.executorError.code` an
 The write workflows additionally emit `CREATOR_ACCESS_REQUIRED`, `DRAFT_NOT_FOUND`, `DRAFT_TARGET_AMBIGUOUS`, `DRAFT_DELETE_UNAVAILABLE`, `DRAFT_DELETE_FAILED`, `DRAFT_DELETE_REAPPEARED`, `NOTE_NOT_FOUND`, `NOTE_UPDATE_FAILED`, `NOTE_UPDATE_VERIFY_FAILED`, `MEDIA_REQUIRED`, `INVALID_MEDIA_PATH`, `DRAFT_SAVE_FAILED`, `PUBLISH_FAILED`, `COMMENT_NOT_FOUND`, and `REPLY_FAILED` in `error.details.executorError.code`. Correct the local file or page state named in the concise message. Never retry a failed or unverified write automatically when the response says it may have executed; inspect the account/thread first and obtain fresh owner approval before another attempt.
 
 ## Save And Replace
+
+`xhs install` imports every missing bundled version from `workflows/bundle.json`. Existing matching versions are skipped, and any installed version-1 conflict fails before missing workflows are written. Use `xhs save` or `xhs replace` only for deliberate workflow development.
 
 Publish a complete executable ES module with:
 

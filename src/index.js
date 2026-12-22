@@ -1,5 +1,6 @@
 export { resolveRuntimeConfig } from './config.js'
 export { WorkflowManager } from './manager.js'
+export { installBundledWorkflows } from './bundled-workflows.js'
 export { executeWorkflow } from './browser-executor.js'
 export {
   ERROR_DEFINITIONS,

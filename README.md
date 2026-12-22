@@ -4,7 +4,7 @@
 
 `xhs-cli` provides the `xhs` command, an agent-first workflow manager and CLI for versioned Xiaohongshu browser automations owned by DeepSeek Harness. The CLI has one operating mode: every command except `help`, `--help`, and `--version` emits exactly one canonical JSON document on stdout, for both success and failure.
 
-The real Harness store contains twelve distinct Xiaohongshu workflows, each at version 1: seven read-only workflows and five explicitly approved write workflows. Run `xhs list` to discover the live inventory instead of assuming a name or version exists:
+The repository bundles twelve distinct Xiaohongshu workflows, each at version 1: seven read-only workflows and five explicitly approved write workflows. The executable sources live under `workflows/xiaohongshu/` and are declared by `workflows/bundle.json`. Run `xhs install` to populate an empty Harness store, then use `xhs list` to discover the live inventory instead of assuming a name or version exists:
 
 | Workflow | Use it for | Boundary |
 |---|---|---|
@@ -39,12 +39,16 @@ There is no step engine, node graph, workflow DSL, run database, or model call i
 Requires Node.js 20 or newer and Playwright CLI (`npm install -g @playwright/cli`).
 
 ```sh
+git clone https://github.com/kkdashu/xhs-cli.git
+cd xhs-cli
 npm install
 npm link
+xhs install
+xhs list
 xhs --help
 ```
 
-The package has no npm runtime dependencies. `npm link` exposes the `xhs` binary globally, and Playwright CLI owns the persistent Chrome process.
+The package has no npm runtime dependencies. `npm link` exposes the `xhs` binary globally, and Playwright CLI owns the persistent Chrome process. `xhs install` imports every missing bundled workflow version into the configured Harness store. It is idempotent: matching installed versions are skipped, while an existing version with different source or metadata fails with `BUNDLED_WORKFLOW_CONFLICT` and is never overwritten.
 
 ## Configuration
 
@@ -140,7 +144,7 @@ Every error object contains stable `code`, concise `message`, `stage`, boolean `
 | `1` | `INTERNAL_ERROR` |
 | `2` | `USAGE_ERROR`, `INVALID_WORKFLOW_NAME`, `INVALID_PARAMS` |
 | `3` | `WORKFLOW_NOT_FOUND`, `VERSION_NOT_FOUND` |
-| `4` | `INVALID_WORKFLOW_SOURCE`, `MANIFEST_INVALID`, `SOURCE_HASH_MISMATCH` |
+| `4` | `INVALID_WORKFLOW_SOURCE`, `MANIFEST_INVALID`, `SOURCE_HASH_MISMATCH`, `BUNDLED_WORKFLOW_CONFLICT` |
 | `5` | `STORE_IO_ERROR`, `LOCK_TIMEOUT` |
 | `6` | `EXECUTOR_NOT_FOUND`, `EXECUTOR_SPAWN_FAILED`, `EXECUTOR_TIMEOUT`, `EXECUTOR_PROTOCOL_ERROR` |
 | `7` | `WORKFLOW_EXECUTION_FAILED` |
@@ -158,6 +162,7 @@ Every error object contains stable `code`, concise `message`, `stage`, boolean `
 | `INVALID_WORKFLOW_SOURCE` | `false` | Fix the reported syntax line or source-size issue, then retry. |
 | `MANIFEST_INVALID` | `false` | Do not execute. Repair or restore the manifest, then verify with `xhs show`. |
 | `SOURCE_HASH_MISMATCH` | `false` | Do not execute. Repair or restore source or manifest, then verify with `xhs show`. |
+| `BUNDLED_WORKFLOW_CONFLICT` | `false` | Inspect `details.conflicts`; do not overwrite automatically. Review the installed workflow before using `xhs replace` or `xhs save`. |
 | `STORE_IO_ERROR` | `false` | Check the operation, path, permissions, and OS code in `details`, then retry. |
 | `LOCK_TIMEOUT` | `true` | Retry after the active writer finishes; reduce concurrency if needed. |
 | `EXECUTOR_NOT_FOUND` | `false` | Configure an existing executor command or entry path from `details.executor`. |
@@ -179,6 +184,7 @@ xhs save <name> --file script.mjs \
 xhs replace <name> --version N --file script.mjs \
   [--description text] [--risk read|write] \
   [--tag <tag>]... [--params-schema file]
+xhs install
 xhs run <name> [--version N] \
   [--params '<json>' | --params-file file] [--timeout-ms N] \
   [--confirm-write]
@@ -200,6 +206,16 @@ xhs show get-account-profile --version 1
 - `list.data` contains `{ storeRoot, workflows }`. Each workflow is its validated latest manifest plus stored `path`.
 - `versions.data` contains `{ name, versions }` with validated manifests in ascending version order.
 - `show.data` contains `{ name, version, manifest, source, path, manifestPath }`.
+
+### Install Bundled Workflows
+
+```sh
+xhs install
+```
+
+`install.data` contains the configured `storeRoot` and `site`, bundle metadata, a `summary` with `total`, `installed`, and `skipped`, and one result per bundled workflow with `name`, `version`, `status` (`installed` or `already_installed`), `path`, and `manifestPath`.
+
+Installation is all-or-nothing for conflicts: `xhs` checks every installed bundled name before writing anything. If a matching version is present it is skipped. If the same workflow has a different version-1 source, description, risk, tags, or params schema, the command exits with `BUNDLED_WORKFLOW_CONFLICT` and installs nothing.
 
 ### Save
 
@@ -349,88 +365,88 @@ Never place credentials in workflow source, parameters, metadata, logs, or error
 
 ## Migration And Current Baseline
 
-The Harness store is intentionally kept to these twelve distinct workflows at version 1: the seven read workflows `authorize-session`, `check-session`, `search-keyword-posts-comments`, `get-post-detail`, `get-account-info`, `get-account-profile`, and `list-note-drafts`; and the five write workflows `delete-note-draft`, `edit-note`, `save-note-draft`, `publish-note`, and `reply-to-comment`. Import or publish them with `xhs save` using one complete ES module per workflow:
+The repository ships these twelve distinct workflows at version 1 through `workflows/bundle.json`: the seven read workflows `authorize-session`, `check-session`, `search-keyword-posts-comments`, `get-post-detail`, `get-account-info`, `get-account-profile`, and `list-note-drafts`; and the five write workflows `delete-note-draft`, `edit-note`, `save-note-draft`, `publish-note`, and `reply-to-comment`. Use `xhs install` for a fresh store; the equivalent manual `xhs save` baseline is:
 
 ```sh
 xhs save authorize-session \
-  --file /tmp/xhs-authorize-session.mjs \
+  --file workflows/xiaohongshu/authorize-session.mjs \
   --description "Open Xiaohongshu creator authorization in the persistent Playwright CLI Chrome profile, return only the cropped QR-code PNG when login is required, and report an authorized creator session without submitting credentials" \
   --risk read \
   --tag xiaohongshu --tag session --tag auth --tag qr \
   --params-schema migrations/authorize-session.params.schema.json
 
 xhs save check-session \
-  --file /tmp/xhs-check-session.mjs \
+  --file workflows/xiaohongshu/check-session.mjs \
   --description "Check Xiaohongshu session readiness, login or verification state, and optional expected account profile id" \
   --risk read \
   --tag xiaohongshu --tag session --tag readiness --tag auth \
   --params-schema migrations/check-session.params.schema.json
 
 xhs save search-keyword-posts-comments \
-  --file /tmp/xhs-weekend-script.mjs \
+  --file workflows/xiaohongshu/search-keyword-posts-comments.mjs \
   --description "Search Xiaohongshu by keyword and extract up to five unique posts with rich content, complete uncapped media, metrics, comments, replies, and limits for posts, comments, and replies" \
   --risk read \
   --tag xiaohongshu --tag search --tag comments --tag keyword \
   --params-schema migrations/xhs-weekend-script.params.schema.json
 
 xhs save get-post-detail \
-  --file /tmp/xhs-get-post-detail.mjs \
+  --file workflows/xiaohongshu/get-post-detail.mjs \
   --description "Reopen exactly one known Xiaohongshu post from search results and return rich content, complete uncapped media, comments, and replies" \
   --risk read \
   --tag xiaohongshu --tag post --tag detail --tag comments --tag media \
   --params-schema migrations/get-post-detail.params.schema.json
 
 xhs save get-account-profile \
-  --file /tmp/xhs-get-account-profile.mjs \
+  --file workflows/xiaohongshu/get-account-profile.mjs \
   --description "Read one Xiaohongshu profile and its recent notes with complete visible stats, metadata, and explicit note limits" \
   --risk read \
   --tag xiaohongshu --tag profile --tag account --tag notes \
   --params-schema migrations/get-account-profile.params.schema.json
 
 xhs save get-account-info \
-  --file /tmp/xhs-get-account-info.mjs \
+  --file workflows/xiaohongshu/get-account-info.mjs \
   --description "Read identity fields for the currently logged-in Xiaohongshu account only, including account id, nickname, red id, avatar variants, bio, gender, profile location, IP location, and account state without notes, stats, comments, cookies, or access tokens" \
   --risk read \
   --tag xiaohongshu --tag account --tag info --tag identity \
   --params-schema migrations/get-account-info.params.schema.json
 
 xhs save list-note-drafts \
-  --file /tmp/xhs-list-note-drafts.mjs \
+  --file workflows/xiaohongshu/list-note-drafts.mjs \
   --description "List every browser-local Xiaohongshu creator draft for the current account with complete title, content, tags, and uncapped media, explicit kind filtering, newest-first sorting, and draft pagination" \
   --risk read \
   --tag xiaohongshu --tag draft --tag list --tag media \
   --params-schema migrations/list-note-drafts.params.schema.json
 
 xhs save delete-note-draft \
-  --file /tmp/xhs-delete-note-draft.mjs \
+  --file workflows/xiaohongshu/delete-note-draft.mjs \
   --description "Permanently delete exactly one browser-local Xiaohongshu creator draft by exact draftId and optional kind; dryRun defaults true and verifies the record and creator-center delete control without clicking, dryRun:false requires explicit owner approval plus --confirm-write, and never publishes or edits notes" \
   --risk write \
   --tag xiaohongshu --tag draft --tag delete --tag write \
   --params-schema migrations/delete-note-draft.params.schema.json
 
 xhs save edit-note \
-  --file /tmp/xhs-edit-note.mjs \
+  --file workflows/xiaohongshu/edit-note.mjs \
   --description "Edit exactly one existing published Xiaohongshu image note identified by exact noteId, replacing title, complete content, and topics while preserving media; dryRun defaults true and verifies the exact edit page without changing text, dryRun:false requires explicit approval plus --confirm-write, and this is not for new publication, draft saves, media replacement, video, long-form content, or comments" \
   --risk write \
   --tag xiaohongshu --tag note --tag edit --tag update \
   --params-schema migrations/edit-note.params.schema.json
 
 xhs save save-note-draft \
-  --file /tmp/xhs-save-note-draft.mjs \
+  --file workflows/xiaohongshu/save-note-draft.mjs \
   --description "Save one new unpublished image note in the Xiaohongshu creator center's browser-local draft box from required title, complete content, optional tags, and absolute local media; dryRun defaults true, dryRun:false never publishes, and this is not for immediate publishing, edits, video, long-form articles, or comments" \
   --risk write \
   --tag xiaohongshu --tag note --tag draft --tag media \
   --params-schema migrations/save-note-draft.params.schema.json
 
 xhs save publish-note \
-  --file /tmp/xhs-publish-note.mjs \
+  --file workflows/xiaohongshu/publish-note.mjs \
   --description "Immediately publish one new image note in the Xiaohongshu creator center from required title, complete content, optional tags, and absolute local media; dryRun defaults true, dryRun:false is a public write requiring --confirm-write and owner approval, and this is not for draft save, edits, video, long-form content, or comments" \
   --risk write \
   --tag xiaohongshu --tag note --tag publish --tag media \
   --params-schema migrations/publish-note.params.schema.json
 
 xhs save reply-to-comment \
-  --file /tmp/xhs-reply-to-comment.mjs \
+  --file workflows/xiaohongshu/reply-to-comment.mjs \
   --description "Reply once to one exact Xiaohongshu top-level comment or nested reply identified by postId, searchKeyword, exact commentId, and required replyText; dryRun defaults true and verifies the target without clicking or typing, dryRun:false is a public write requiring --confirm-write and owner approval, and this is not for top-level comments, likes, discovery, or approximate targets" \
   --risk write \
   --tag xiaohongshu --tag comment --tag reply --tag write \
@@ -443,7 +459,7 @@ Posts, top-level comments, and replies are the only limited collections. Every s
 
 Authorized development iteration of an existing baseline uses `xhs replace <name> --version N --file <script.mjs>` and preserves the version number. Normal changes should use `xhs save` so history remains append-only.
 
-By default, the CLI stores data under `~/.dsh/browser-workflows/sites/xiaohongshu/workflows/`. No stored `workflow.mjs`, manifest, metadata, run output, or credential belongs in Git.
+By default, the CLI stores runtime data under `~/.dsh/browser-workflows/sites/xiaohongshu/workflows/`. Repository-owned bundled sources and schemas live under `workflows/` and `migrations/`; runtime manifests, metadata, run output, and credentials remain untracked.
 
 ## Verification
 
@@ -451,4 +467,4 @@ By default, the CLI stores data under `~/.dsh/browser-workflows/sites/xiaohongsh
 npm run check
 ```
 
-The suite uses Node's built-in test runner. It covers store isolation, append-only save, explicit in-place replace, atomic publication, cross-process locking, source syntax checks, manifest and hash integrity, JSON-only envelopes, all stable error categories and exit mappings, credential redaction, bounded executor failures, timeout handling, `--confirm-write` pre-executor gating, and the twelve-workflow real Harness store and schema contracts.
+The suite uses Node's built-in test runner. It covers store isolation, append-only save, explicit in-place replace, bundled-workflow installation and conflict handling, atomic publication, cross-process locking, source syntax checks, manifest and hash integrity, JSON-only envelopes, all stable error categories and exit mappings, credential redaction, bounded executor failures, timeout handling, `--confirm-write` pre-executor gating, and the twelve-workflow real Harness store and schema contracts.
