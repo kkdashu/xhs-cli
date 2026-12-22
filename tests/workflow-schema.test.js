@@ -11,6 +11,7 @@ const listDraftSchemaUrl = new URL('../migrations/list-note-drafts.params.schema
 const deleteDraftSchemaUrl = new URL('../migrations/delete-note-draft.params.schema.json', import.meta.url)
 const saveDraftSchemaUrl = new URL('../migrations/save-note-draft.params.schema.json', import.meta.url)
 const publishNoteSchemaUrl = new URL('../migrations/publish-note.params.schema.json', import.meta.url)
+const editNoteSchemaUrl = new URL('../migrations/edit-note.params.schema.json', import.meta.url)
 const replySchemaUrl = new URL('../migrations/reply-to-comment.params.schema.json', import.meta.url)
 const readmeUrl = new URL('../README.md', import.meta.url)
 const skillUrl = new URL('../skills/xhscli/SKILL.md', import.meta.url)
@@ -22,6 +23,7 @@ const workflowNames = [
   'get-account-profile',
   'list-note-drafts',
   'delete-note-draft',
+  'edit-note',
   'save-note-draft',
   'publish-note',
   'reply-to-comment',
@@ -121,6 +123,7 @@ test('new read workflows document required inputs, defaults, and caps', async ()
 test('write workflows require complete note content or exact reply targets and default to dry-run', async () => {
   const saveDraft = JSON.parse(await readFile(saveDraftSchemaUrl, 'utf8'))
   const publishNote = JSON.parse(await readFile(publishNoteSchemaUrl, 'utf8'))
+  const editNote = JSON.parse(await readFile(editNoteSchemaUrl, 'utf8'))
   const reply = JSON.parse(await readFile(replySchemaUrl, 'utf8'))
 
   for (const schema of [saveDraft, publishNote]) {
@@ -140,6 +143,19 @@ test('write workflows require complete note content or exact reply targets and d
     assert.equal(schema.additionalProperties, false)
   }
 
+  assert.deepEqual([...editNote.required].sort(), ['content', 'noteId', 'title'])
+  assert.equal(editNote.properties.noteId.minLength, 1)
+  assert.equal(editNote.properties.noteId.maxLength, 128)
+  assert.match(editNote.properties.noteId.pattern, /A-Za-z0-9/)
+  assert.equal(editNote.properties.title.maxLength, 20)
+  assert.equal(editNote.properties.content.maxLength, 1000)
+  assert.equal(editNote.properties.tags.maxItems, 10)
+  assert.equal(editNote.properties.tags.uniqueItems, true)
+  assert.equal(Object.hasOwn(editNote.properties, 'media'), false)
+  assert.equal(editNote.properties.dryRun.default, true)
+  assert.match(editNote.properties.dryRun.description, /preserv|--confirm-write/i)
+  assert.equal(editNote.additionalProperties, false)
+
   assert.deepEqual([...reply.required].sort(), ['commentId', 'postId', 'replyText', 'searchKeyword'])
   assert.equal(reply.properties.postId.maxLength, 128)
   assert.equal(reply.properties.searchKeyword.maxLength, 500)
@@ -150,7 +166,7 @@ test('write workflows require complete note content or exact reply targets and d
   assert.equal(reply.additionalProperties, false)
 })
 
-test('README and DSH skill document all ten workflows, write approval, JSON output, and errors', async () => {
+test('README and DSH skill document all eleven workflows, write approval, JSON output, and errors', async () => {
   const readme = await readFile(readmeUrl, 'utf8')
   const skill = await readFile(skillUrl, 'utf8')
 

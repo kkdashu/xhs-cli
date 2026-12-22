@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "noteId",
+    "title",
+    "content"
+  ],
+  "properties": {
+    "noteId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Exact published Xiaohongshu note id to edit. The workflow refuses to fall back to a different note."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20,
+      "description": "Complete replacement Xiaohongshu image-note title, at most 20 characters."
+    },
+    "content": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "Complete replacement image-note body text, at most 1000 characters."
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 10,
+      "default": [],
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 30,
+        "pattern": "^[^#\\r\\n]+$"
+      },
+      "description": "Optional complete replacement list of unique Xiaohongshu topics without a leading #; at most 10 topics of 30 characters each."
+    },
+    "dryRun": {
+      "type": "boolean",
+      "default": true,
+      "description": "Defaults to true. Dry-run opens the exact note edit surface and reports its current title, content size, topics, and media count without changing text or republishing; dryRun:false updates the existing public note and requires --confirm-write plus explicit owner approval."
+    }
+  },
+  "additionalProperties": false
+}

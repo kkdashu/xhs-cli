@@ -12,6 +12,7 @@ const expectedWorkflowRisks = {
   'get-post-detail': 'read',
   'list-note-drafts': 'read',
   'delete-note-draft': 'write',
+  'edit-note': 'write',
   'publish-note': 'write',
   'reply-to-comment': 'write',
   'save-note-draft': 'write',
@@ -33,7 +34,7 @@ function workflowVersionPaths(name) {
   }
 }
 
-test('the real store contains exactly ten unique v1 read and write workflows', async t => {
+test('the real store contains exactly eleven unique v1 read and write workflows', async t => {
   let workflowEntries
   try {
     workflowEntries = await readdir(workflowsDirectory, { withFileTypes: true })
@@ -82,6 +83,7 @@ test('the real store contains exactly ten unique v1 read and write workflows', a
   assert.match(manifests['delete-note-draft'].description, /delete|draftId|dryRun|confirm-write/i)
   assert.match(manifests[searchWorkflowName].description, /search|keyword/i)
   assert.match(manifests['save-note-draft'].description, /draft|never publishes|dryRun/i)
+  assert.match(manifests['edit-note'].description, /edit|update|noteId|dryRun/i)
   assert.match(manifests['publish-note'].description, /immediately publish|dryRun|do not use/i)
   assert.match(manifests['reply-to-comment'].description, /reply|commentId|dryRun|do not use/i)
 
@@ -92,6 +94,7 @@ test('the real store contains exactly ten unique v1 read and write workflows', a
     'get-post-detail': 'get-post-detail.params.schema.json',
     'list-note-drafts': 'list-note-drafts.params.schema.json',
     'delete-note-draft': 'delete-note-draft.params.schema.json',
+    'edit-note': 'edit-note.params.schema.json',
     'publish-note': 'publish-note.params.schema.json',
     'reply-to-comment': 'reply-to-comment.params.schema.json',
     'save-note-draft': 'save-note-draft.params.schema.json',
@@ -371,10 +374,16 @@ test('write workflow modules are standalone, gated, and exact about their effect
     import(`${pathToFileURL(publishPaths.workflowPath).href}?write-contract=${Date.now()}`),
     import(`${pathToFileURL(replyPaths.workflowPath).href}?write-contract=${Date.now()}`),
   ])
+  const editPaths = workflowVersionPaths('edit-note')
+  const [editSource, editWorkflow] = await Promise.all([
+    readFile(editPaths.workflowPath, 'utf8'),
+    import(`${pathToFileURL(editPaths.workflowPath).href}?write-contract=${Date.now()}`),
+  ])
 
   assert.equal(typeof saveWorkflow.default, 'function')
   assert.equal(typeof publishWorkflow.default, 'function')
   assert.equal(typeof replyWorkflow.default, 'function')
+  assert.equal(typeof editWorkflow.default, 'function')
   assert.equal(
     publishWorkflow.normalizeEditableText('\u00a0第一段\u200b  \r\n\r\n第二段\t'),
     '第一段\n\n第二段',
@@ -389,6 +398,26 @@ test('write workflow modules are standalone, gated, and exact about their effect
   )
   assert.throws(
     () => publishWorkflow.normalizeNoteWriteParams({ title: 'x'.repeat(21), content: 'c', media: ['/tmp/a.png'] }),
+    error => error?.code === 'INVALID_PARAMS',
+  )
+  assert.deepEqual(editWorkflow.normalizeEditNoteParams({
+    noteId: ' 6b29b8f3000000002801244f ',
+    title: ' 新标题 ',
+    content: '完整正文',
+    tags: ['AI', '科技新闻'],
+  }), {
+    noteId: '6b29b8f3000000002801244f',
+    title: '新标题',
+    content: '完整正文',
+    tags: ['AI', '科技新闻'],
+    dryRun: true,
+  })
+  assert.throws(
+    () => editWorkflow.normalizeEditNoteParams({
+      noteId: 'https://www.xiaohongshu.com/explore/6b29b8f3000000002801244f',
+      title: 't',
+      content: 'c',
+    }),
     error => error?.code === 'INVALID_PARAMS',
   )
   assert.deepEqual(replyWorkflow.normalizeReplyParams({
@@ -427,6 +456,19 @@ test('write workflow modules are standalone, gated, and exact about their effect
   assert.doesNotMatch(publishSource, /String\(editor\?\.innerText/)
   assert.doesNotMatch(publishSource, /dispatchEvent\(new CustomEvent\('save'/)
   assert.doesNotMatch(publishSource, /save-note-draft/)
+  assert.match(editSource, /dryRun: params\.dryRun !== false/)
+  assert.match(editSource, /NOTE_NOT_FOUND/)
+  assert.match(editSource, /NOTE_UPDATE_FAILED/)
+  assert.match(editSource, /NOTE_UPDATE_VERIFY_FAILED/)
+  assert.match(editSource, /moveEditorCaretToEnd\(page\)/)
+  assert.match(editSource, /Meta\+A/)
+  assert.match(editSource, /ArrowRight/)
+  assert.match(editSource, /tagsAtEnd/)
+  assert.match(editSource, /editor\?\.querySelectorAll\('\.tiptap-topic'\)/)
+  assert.match(editSource, /dispatchEvent\(new CustomEvent\('publish'/)
+  assert.doesNotMatch(editSource, /dispatchEvent\(new CustomEvent\('save'/)
+  assert.doesNotMatch(editSource, /save-note-draft/)
+  assert.doesNotMatch(editSource, /String\(editor\?\.innerText/)
   assert.match(replySource, /COMMENT_NOT_FOUND/)
   assert.match(replySource, /REPLY_FAILED/)
   assert.match(replySource, /get-post-detail --version 1/)
