@@ -6,6 +6,10 @@ const MAX_TAGS = 10
 const MAX_TAG_CHARS = 30
 const MAX_MEDIA_FILES = 18
 const MAX_MEDIA_BYTES = 32 * 1024 * 1024
+const MAX_MINI_TOOL_NAME_CHARS = 14
+const MAX_MINI_TOOL_SLOGAN_CHARS = 14
+const MINI_TOOL_APP_ID_PATTERN = /^[0-9a-f]{24}$/
+const MINI_TOOL_LIST_PATH = '/api/sns/v1/creator/red_app/web/consumer/list'
 const MEDIA_FORMATS = Object.freeze({
   '.jpg': 'jpeg',
   '.jpeg': 'jpeg',
@@ -90,6 +94,68 @@ const codedError = (code, message, details = {}) => {
   return error
 }
 
+export function normalizeMiniToolTarget(value) {
+  if (value === undefined || value === null) return null
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw codedError('INVALID_PARAMS', 'miniTool must be an object with appId and expectedName, plus optional expectedSlogan; omit it when no mini tool should be attached.')
+  }
+  const allowed = new Set(['appId', 'expectedName', 'expectedSlogan'])
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) {
+      throw codedError('INVALID_PARAMS', 'miniTool contains unsupported field "' + key + '"; use appId, expectedName, and optional expectedSlogan.', {
+        field: 'miniTool.' + key,
+        allowed: ['appId', 'expectedName', 'expectedSlogan'],
+      })
+    }
+  }
+  if (typeof value.appId !== 'string' || !value.appId.trim()) {
+    throw codedError('INVALID_PARAMS', 'miniTool.appId must be a 24-character hexadecimal Xiaohongshu mini-tool AppID.', {
+      field: 'miniTool.appId',
+      reason: 'required',
+    })
+  }
+  const appId = value.appId.trim().toLowerCase()
+  if (!MINI_TOOL_APP_ID_PATTERN.test(appId)) {
+    throw codedError('INVALID_PARAMS', 'miniTool.appId must be exactly 24 lowercase hexadecimal characters; copy it from Builder hub.', {
+      field: 'miniTool.appId',
+      value: value.appId.trim(),
+      pattern: MINI_TOOL_APP_ID_PATTERN.source,
+    })
+  }
+  if (typeof value.expectedName !== 'string' || !value.expectedName.trim()) {
+    throw codedError('INVALID_PARAMS', 'miniTool.expectedName must be the exact published mini-tool name.', {
+      field: 'miniTool.expectedName',
+      reason: 'required',
+    })
+  }
+  const expectedName = value.expectedName.trim()
+  if (expectedName.length > MAX_MINI_TOOL_NAME_CHARS) {
+    throw codedError('INVALID_PARAMS', 'miniTool.expectedName must be at most 14 characters.', {
+      field: 'miniTool.expectedName',
+      length: expectedName.length,
+      maxChars: MAX_MINI_TOOL_NAME_CHARS,
+    })
+  }
+  let expectedSlogan = null
+  if (value.expectedSlogan !== undefined && value.expectedSlogan !== null) {
+    if (typeof value.expectedSlogan !== 'string' || !value.expectedSlogan.trim()) {
+      throw codedError('INVALID_PARAMS', 'miniTool.expectedSlogan must be a non-empty string when provided.', {
+        field: 'miniTool.expectedSlogan',
+        reason: 'invalid_type',
+      })
+    }
+    expectedSlogan = value.expectedSlogan.trim()
+    if (expectedSlogan.length > MAX_MINI_TOOL_SLOGAN_CHARS) {
+      throw codedError('INVALID_PARAMS', 'miniTool.expectedSlogan must be at most 14 characters.', {
+        field: 'miniTool.expectedSlogan',
+        length: expectedSlogan.length,
+        maxChars: MAX_MINI_TOOL_SLOGAN_CHARS,
+      })
+    }
+  }
+  return { appId, expectedName, expectedSlogan }
+}
+
 export const normalizeEditableText = (value) => String(value || '')
   .replace(/\r\n?/g, '\n')
   .replace(/\u00a0/g, ' ')
@@ -100,7 +166,7 @@ export const normalizeEditableText = (value) => String(value || '')
 
 export function normalizeNoteWriteParams(params) {
   if (!params || typeof params !== 'object' || Array.isArray(params)) {
-    throw codedError('INVALID_PARAMS', 'Params must be an object with title, content, media, optional tags, and dryRun.')
+    throw codedError('INVALID_PARAMS', 'Params must be an object with title, content, media, optional tags, miniTool, and dryRun.')
   }
   if (params.dryRun !== undefined && typeof params.dryRun !== 'boolean') {
     throw codedError('INVALID_PARAMS', 'dryRun must be a boolean when provided; omit it or pass true for a read-only preflight.')
@@ -153,12 +219,14 @@ export function normalizeNoteWriteParams(params) {
     }
     return path
   })
+  const miniTool = normalizeMiniToolTarget(params.miniTool)
 
   return {
     title,
     content: params.content,
     tags,
     media,
+    miniTool,
     dryRun: params.dryRun !== false,
   }
 }
@@ -392,6 +460,193 @@ const insertTags = async (page, tags) => {
   }
 }
 
+const createMiniToolListCollector = (page) => {
+  const apps = new Map()
+  let responseCount = 0
+  let completedCount = 0
+  let parseFailureCount = 0
+  const listener = (response) => {
+    if (!response.url().includes(MINI_TOOL_LIST_PATH)) return
+    responseCount += 1
+    Promise.resolve(response.json()).then((payload) => {
+      const entries = Array.isArray(payload?.data?.vibe_apps)
+        ? payload.data.vibe_apps
+        : Array.isArray(payload?.vibe_apps)
+          ? payload.vibe_apps
+          : []
+      for (const entry of entries) {
+        const appId = typeof entry?.app_id === 'string' ? entry.app_id.trim().toLowerCase() : ''
+        if (!MINI_TOOL_APP_ID_PATTERN.test(appId)) continue
+        apps.set(appId, {
+          appId,
+          appName: String(entry?.app_name || '').replace(/\s+/g, ' ').trim(),
+          slogan: String(entry?.slogan || '').replace(/\s+/g, ' ').trim() || null,
+        })
+      }
+    }).catch(() => {
+      parseFailureCount += 1
+    }).then(() => {
+      completedCount += 1
+    })
+  }
+  page.on('response', listener)
+  return {
+    waitForTarget: async (target, timeoutMs = 20000) => {
+      const startedAt = Date.now()
+      while (Date.now() - startedAt < timeoutMs) {
+        const targetApp = apps.get(target.appId)
+        if (targetApp) return targetApp
+        await sleep(200)
+      }
+      return apps.get(target.appId) || null
+    },
+    snapshot: () => ({
+      responseCount,
+      completedCount,
+      parseFailureCount,
+      available: Array.from(apps.values()).slice(0, 20),
+    }),
+    stop: () => page.off('response', listener),
+  }
+}
+
+const waitForMiniToolOption = async (page, target, timeoutMs = 12000) => {
+  const deadline = Date.now() + timeoutMs
+  let observed = []
+  while (Date.now() < deadline) {
+    const state = await page.evaluate(({ expectedName, expectedSlogan }) => {
+      const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim()
+      const visible = (element) => {
+        if (!element) return false
+        const rect = element.getBoundingClientRect()
+        const style = getComputedStyle(element)
+        return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0'
+      }
+      const seen = []
+      for (const option of Array.from(document.querySelectorAll('.custom-option'))) {
+        const nameElement = option.querySelector('.apps-info .name')
+        if (!nameElement || !visible(option)) continue
+        const name = clean(nameElement.textContent)
+        const slogan = clean(option.querySelector('.apps-info .description')?.textContent) || null
+        seen.push({ name, slogan })
+        if (name !== expectedName) continue
+        if (expectedSlogan && slogan !== expectedSlogan) continue
+        option.scrollIntoView({ block: 'nearest' })
+        const rect = option.getBoundingClientRect()
+        return {
+          found: true,
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+          name,
+          slogan,
+        }
+      }
+      return { found: false, observed: seen.slice(0, 20) }
+    }, target)
+    if (state.found) return state
+    observed = state.observed || []
+    await sleep(250)
+  }
+  return { found: false, observed }
+}
+
+const readMiniToolAttachment = (page, target) => page.evaluate(({ expectedName, expectedSlogan }) => {
+  const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim()
+  const select = document.querySelector('.apps-card-select')
+  const selectedName = clean(select?.querySelector('.d-select-description')?.textContent) || null
+  const previewCards = Array.from(document.querySelectorAll('.cmts-capsules .redapp-card')).map((card) => ({
+    name: clean(card.querySelector('.redapp-name')?.textContent) || null,
+    slogan: clean(card.querySelector('.redapp-slogan')?.textContent) || null,
+  }))
+  const matchingCards = previewCards.filter((card) => card.name === expectedName
+    && (!expectedSlogan || card.slogan === expectedSlogan))
+  return {
+    selectorPresent: !!select,
+    selectedName,
+    selectedNameMatched: selectedName === expectedName,
+    previewCardCount: previewCards.length,
+    previewCards,
+    previewMatched: previewCards.length === 1 && matchingCards.length === 1,
+    verified: !!select && selectedName === expectedName && previewCards.length === 1 && matchingCards.length === 1,
+  }
+}, target)
+
+const waitForMiniToolAttachment = async (page, target, timeoutMs = 10000) => {
+  const deadline = Date.now() + timeoutMs
+  let observation = null
+  while (Date.now() < deadline) {
+    observation = await readMiniToolAttachment(page, target)
+    if (observation.verified) return observation
+    await sleep(250)
+  }
+  return observation || readMiniToolAttachment(page, target)
+}
+
+const attachMiniTool = async (page, target, collector, log) => {
+  const listed = await collector.waitForTarget(target)
+  const listSnapshot = collector.snapshot()
+  if (!listed) {
+    if (listSnapshot.responseCount === 0 || listSnapshot.parseFailureCount === listSnapshot.responseCount) {
+      throw codedError('MINI_TOOL_AVAILABILITY_UNAVAILABLE', 'The creator publish editor did not expose the published mini-tool list; confirm the mini tool is published and visible under 添加小工具, then retry publish-note.', {
+        requested: target,
+        list: listSnapshot,
+      })
+    }
+    throw codedError('MINI_TOOL_NOT_FOUND', 'miniTool.appId was not present in the current account\'s published mini-tool list; publish the tool first and verify it appears under 添加小工具.', {
+      requested: target,
+      list: listSnapshot,
+    })
+  }
+  if (listed.appName !== target.expectedName) {
+    throw codedError('MINI_TOOL_TARGET_MISMATCH', 'The requested mini-tool AppID resolves to a different published name; no mini tool was attached and nothing was published.', {
+      requested: target,
+      observed: listed,
+    })
+  }
+  if (target.expectedSlogan && listed.slogan !== target.expectedSlogan) {
+    throw codedError('MINI_TOOL_TARGET_MISMATCH', 'The requested mini-tool AppID and name resolve to a different slogan; no mini tool was attached and nothing was published.', {
+      requested: target,
+      observed: listed,
+    })
+  }
+
+  const existing = await readMiniToolAttachment(page, target)
+  if (!existing.verified) {
+    const selectorCount = await page.locator('.apps-card-select').count()
+    if (selectorCount === 0) {
+      throw codedError('MINI_TOOL_AVAILABILITY_UNAVAILABLE', 'The publish editor does not expose 添加小工具; verify the creator-center publish UI and repair publish-note before retrying.', {
+        requested: target,
+      })
+    }
+    await humanClick(page, page.locator('.apps-card-select').first())
+    const option = await waitForMiniToolOption(page, target)
+    if (!option.found) {
+      throw codedError('MINI_TOOL_SELECTION_FAILED', 'The published mini tool was not selectable in 添加小工具 with the exact expected name and slogan; nothing was published.', {
+        requested: target,
+        observedOptions: option.observed || [],
+      })
+    }
+    await humanClickPoint(page, { x: option.x, y: option.y })
+  }
+
+  const verification = await waitForMiniToolAttachment(page, target)
+  if (!verification.verified) {
+    throw codedError('MINI_TOOL_SELECTION_FAILED', 'After selecting the mini tool, the publish form and note preview did not both verify the exact attachment; nothing was published.', {
+      requested: target,
+      verification,
+    })
+  }
+  log('attached mini tool appId=' + listed.appId + ' name=' + listed.appName)
+  return {
+    appId: listed.appId,
+    selectedName: listed.appName,
+    selectedSlogan: listed.slogan,
+    appIdVerified: true,
+    selectorVerified: true,
+    previewVerified: true,
+  }
+}
+
 const moveEditorCaretToEnd = async (page) => {
   await page.focus('.tiptap-container .ProseMirror')
   await humanPause(120, 260)
@@ -564,16 +819,25 @@ export default async function run({ page, params, log }) {
         content: { required: true, maxChars: MAX_CONTENT_CHARS, length: normalized.content.length },
         tags: { provided: normalized.tags.length, max: MAX_TAGS, values: normalized.tags },
         media: mediaSummary(files),
+        miniTool: normalized.miniTool ? {
+          requested: true,
+          appId: normalized.miniTool.appId,
+          expectedName: normalized.miniTool.expectedName,
+          expectedSlogan: normalized.miniTool.expectedSlogan,
+          availabilityCheck: 'deferred_until_editor_execution',
+        } : null,
         currentDraftCount: surface.draftCount,
       },
       editorMounted: false,
       wouldExecute: {
         action: 'publish_image_note_immediately',
-        fields: ['title', 'content', 'tags', 'media'],
+        fields: normalized.miniTool
+          ? ['title', 'content', 'tags', 'media', 'miniTool']
+          : ['title', 'content', 'tags', 'media'],
         publicSideEffect: true,
         createsDraftOnly: false,
       },
-      hint: 'Review the exact title, content, tags, media, target, and immediate public effect; rerun with dryRun:false and --confirm-write only after explicit owner approval.',
+      hint: 'Review the exact title, content, tags, media, mini tool target, and immediate public effect; rerun with dryRun:false and --confirm-write only after explicit owner approval.',
     }
   }
 
@@ -581,6 +845,7 @@ export default async function run({ page, params, log }) {
   const baselineNotes = await waitForManagerNotes(page)
   const baselineIds = new Set(baselineNotes.map((note) => note.noteId).filter(Boolean))
 
+  const miniToolCollector = normalized.miniTool ? createMiniToolListCollector(page) : null
   await humanGoto(page, PUBLISH_IMAGE_URL)
   await assertPublishSurfaceReady(page, 'pre-upload check')
   await humanPause(300, 600)
@@ -599,6 +864,12 @@ export default async function run({ page, params, log }) {
       'The creator-center editor did not verify the exact title, content, and topics before publishing; repair publish-note@1 before retrying.',
       { verification: verifiedForm },
     )
+  }
+
+  let miniToolAttachment = null
+  if (normalized.miniTool) {
+    miniToolAttachment = await attachMiniTool(page, normalized.miniTool, miniToolCollector, log)
+    miniToolCollector.stop()
   }
 
   await humanPause(650, 1200)
@@ -637,6 +908,7 @@ export default async function run({ page, params, log }) {
       contentChars: normalized.content.length,
       tags: normalized.tags,
       media: mediaSummary(files),
+      miniTool: miniToolAttachment,
     },
     verification: {
       method: 'creator_note_manager',
@@ -649,6 +921,7 @@ export default async function run({ page, params, log }) {
       baselineMatchingIds: baselineNotes.filter((note) => note.title === normalized.title && note.noteId).map((note) => note.noteId),
       managerStatus: published.status,
       visibleAfterPublish: true,
+      miniTool: miniToolAttachment,
     },
   }
 }

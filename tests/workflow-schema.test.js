@@ -70,6 +70,21 @@ test('authorization workflow schema accepts an empty object only', async () => {
   assert.match(schema.description, /cropped QR-code PNG|Playwright CLI/i)
 })
 
+test('publish-note schema accepts one exact optional mini-tool attachment', async () => {
+  const schema = JSON.parse(await readFile(publishNoteSchemaUrl, 'utf8'))
+  const miniTool = schema.properties.miniTool
+
+  assert.equal(miniTool.type, 'object')
+  assert.deepEqual(miniTool.required, ['appId', 'expectedName'])
+  assert.equal(miniTool.additionalProperties, false)
+  assert.equal(miniTool.properties.appId.type, 'string')
+  assert.equal(miniTool.properties.appId.pattern, '^[0-9a-fA-F]{24}$')
+  assert.equal(miniTool.properties.expectedName.maxLength, 14)
+  assert.equal(miniTool.properties.expectedSlogan.maxLength, 14)
+  assert.match(miniTool.description, /AppID|name|slogan/i)
+  assert.match(schema.properties.dryRun.description, /mini tool/i)
+})
+
 test('account info workflow schema accepts an empty object only', async () => {
   const schema = JSON.parse(await readFile(accountInfoSchemaUrl, 'utf8'))
   assert.equal(schema.type, 'object')

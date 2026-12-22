@@ -576,6 +576,43 @@ test('write workflow modules are standalone, gated, and exact about their effect
     () => publishWorkflow.normalizeNoteWriteParams({ title: 'x'.repeat(21), content: 'c', media: ['/tmp/a.png'] }),
     error => error?.code === 'INVALID_PARAMS',
   )
+  assert.deepEqual(publishWorkflow.normalizeNoteWriteParams({
+    title: 't',
+    content: 'c',
+    media: ['/tmp/a.png'],
+    miniTool: {
+      appId: ' 6B2A1A2CBDB45500156010E0 ',
+      expectedName: ' 转转护盾 ',
+      expectedSlogan: ' 转手机，守住中心 ',
+    },
+  }).miniTool, {
+    appId: '6b2a1a2cbdb45500156010e0',
+    expectedName: '转转护盾',
+    expectedSlogan: '转手机，守住中心',
+  })
+  assert.equal(publishWorkflow.normalizeNoteWriteParams({
+    title: 't',
+    content: 'c',
+    media: ['/tmp/a.png'],
+  }).miniTool, null)
+  assert.throws(
+    () => publishWorkflow.normalizeNoteWriteParams({
+      title: 't',
+      content: 'c',
+      media: ['/tmp/a.png'],
+      miniTool: { appId: 'not-an-app-id', expectedName: '转转护盾' },
+    }),
+    error => error?.code === 'INVALID_PARAMS' && error?.details?.field === 'miniTool.appId',
+  )
+  assert.throws(
+    () => publishWorkflow.normalizeNoteWriteParams({
+      title: 't',
+      content: 'c',
+      media: ['/tmp/a.png'],
+      miniTool: { appId: '6b2a1a2cbdb45500156010e0', expectedName: '转转护盾', unexpected: true },
+    }),
+    error => error?.code === 'INVALID_PARAMS' && /unsupported field/.test(error.message),
+  )
   assert.deepEqual(editWorkflow.normalizeEditNoteParams({
     noteId: ' 6b29b8f3000000002801244f ',
     title: ' 新标题 ',
@@ -646,6 +683,15 @@ test('write workflow modules are standalone, gated, and exact about their effect
   assert.match(publishSource, /dispatchEvent\(new CustomEvent\('publish'/)
   assert.match(publishSource, /prepareMediaUploads/)
   assert.match(publishSource, /setInputFiles\('input\.upload-input', uploads\)/)
+  assert.match(publishSource, /createMiniToolListCollector/)
+  assert.match(publishSource, /MINI_TOOL_LIST_PATH/)
+  assert.match(publishSource, /MINI_TOOL_NOT_FOUND/)
+  assert.match(publishSource, /MINI_TOOL_TARGET_MISMATCH/)
+  assert.match(publishSource, /MINI_TOOL_SELECTION_FAILED/)
+  assert.match(publishSource, /apps-card-select/)
+  assert.match(publishSource, /cmts-capsules \.redapp-card/)
+  assert.match(publishSource, /attachMiniTool\(page, normalized\.miniTool, miniToolCollector, log\)/)
+  assert.match(publishSource, /miniTool: miniToolAttachment/)
   assert.doesNotMatch(publishSource, /setInputFiles\('input\.upload-input', normalized\.media\)/)
   assert.doesNotMatch(publishSource, /String\(editor\?\.innerText/)
   assert.doesNotMatch(publishSource, /dispatchEvent\(new CustomEvent\('save'/)

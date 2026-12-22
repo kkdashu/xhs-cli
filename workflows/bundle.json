@@ -176,7 +176,7 @@
       "version": 1,
       "source": "workflows/xiaohongshu/publish-note.mjs",
       "paramsSchema": "migrations/publish-note.params.schema.json",
-      "description": "Immediately publish one new image note in the Xiaohongshu creator center from required title, complete content, optional tags, and 1-18 absolute local media paths; dryRun defaults true and performs a read-only preflight, dryRun:false is a public write requiring --confirm-write and owner approval; do not use for draft save, edits, video, long-form content, or comments",
+      "description": "Immediately publish one new image note in the Xiaohongshu creator center from required title, complete content, optional tags, optional one published miniTool specified by exact AppID/name/slogan, and 1-18 absolute local media paths; dryRun defaults true and performs a read-only preflight, dryRun:false is a public write requiring --confirm-write and owner approval; do not use for draft save, edits, video, long-form content, or comments",
       "risk": "write",
       "tags": [
         "xiaohongshu",

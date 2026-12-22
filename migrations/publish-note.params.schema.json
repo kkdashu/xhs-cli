@@ -44,10 +44,38 @@
       },
       "description": "Required absolute local image paths in upload order: 1-18 JPG, JPEG, PNG, or WebP files, each nonzero and at most 32 MiB."
     },
+    "miniTool": {
+      "type": "object",
+      "required": [
+        "appId",
+        "expectedName"
+      ],
+      "properties": {
+        "appId": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{24}$",
+          "description": "Required 24-character hexadecimal AppID of one published Xiaohongshu mini tool."
+        },
+        "expectedName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 14,
+          "description": "Required exact published mini-tool name; the workflow refuses to attach when the AppID resolves to another name."
+        },
+        "expectedSlogan": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 14,
+          "description": "Optional exact published mini-tool slogan for a second target check."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Optional published mini tool to attach in the creator publish page before publication. The workflow verifies AppID, exact name, optional slogan, selected form value, and note-preview card."
+    },
     "dryRun": {
       "type": "boolean",
       "default": true,
-      "description": "Defaults to true. Dry-run validates inputs and creator-center readiness without selecting media, entering text, or publishing; dryRun:false immediately publishes one image note and requires --confirm-write plus explicit owner approval."
+      "description": "Defaults to true. Dry-run validates inputs and creator-center readiness without selecting media, entering text, attaching a mini tool, or publishing; dryRun:false immediately publishes one image note, optionally with the verified mini tool attachment, and requires --confirm-write plus explicit owner approval."
     }
   },
   "additionalProperties": false
