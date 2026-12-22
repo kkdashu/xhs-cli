@@ -11,6 +11,7 @@ const accountInfoSchemaUrl = new URL('../migrations/get-account-info.params.sche
 const accountDashboardSchemaUrl = new URL('../migrations/get-account-dashboard.params.schema.json', import.meta.url)
 const commentInboxSchemaUrl = new URL('../migrations/get-comment-inbox.params.schema.json', import.meta.url)
 const listDraftSchemaUrl = new URL('../migrations/list-note-drafts.params.schema.json', import.meta.url)
+const deleteNoteSchemaUrl = new URL('../migrations/delete-note.params.schema.json', import.meta.url)
 const deleteDraftSchemaUrl = new URL('../migrations/delete-note-draft.params.schema.json', import.meta.url)
 const saveDraftSchemaUrl = new URL('../migrations/save-note-draft.params.schema.json', import.meta.url)
 const publishNoteSchemaUrl = new URL('../migrations/publish-note.params.schema.json', import.meta.url)
@@ -28,6 +29,7 @@ const workflowNames = [
   'get-account-dashboard',
   'get-comment-inbox',
   'list-note-drafts',
+  'delete-note',
   'delete-note-draft',
   'edit-note',
   'save-note-draft',
@@ -95,6 +97,18 @@ test('dashboard and comment inbox schemas bound periods, notes, and comments', a
   assert.equal(inbox.properties.limit.properties.comments.maximum, 1000)
   assert.equal(inbox.properties.limit.additionalProperties, false)
   assert.equal(inbox.additionalProperties, false)
+})
+
+test('published-note deletion requires an exact note id and defaults to dry-run', async () => {
+  const schema = JSON.parse(await readFile(deleteNoteSchemaUrl, 'utf8'))
+  assert.deepEqual(schema.required, ['noteId'])
+  assert.equal(schema.properties.noteId.minLength, 1)
+  assert.equal(schema.properties.noteId.maxLength, 128)
+  assert.match(schema.properties.noteId.pattern, /A-Za-z0-9/)
+  assert.equal(schema.properties.expectedTitle.maxLength, 100)
+  assert.equal(schema.properties.dryRun.default, true)
+  assert.match(schema.properties.dryRun.description, /permanently deletes|--confirm-write/i)
+  assert.equal(schema.additionalProperties, false)
 })
 
 test('draft list and delete workflows document complete inventory and exact approval targets', async () => {
@@ -201,7 +215,7 @@ test('write workflows require complete note content or exact reply targets and d
   assert.equal(reply.additionalProperties, false)
 })
 
-test('README and DSH skill document all fourteen workflows, write approval, JSON output, and errors', async () => {
+test('README and DSH skill document all fifteen workflows, write approval, JSON output, and errors', async () => {
   const readme = await readFile(readmeUrl, 'utf8')
   const skill = await readFile(skillUrl, 'utf8')
 

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "noteId"
+  ],
+  "properties": {
+    "noteId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Exact Xiaohongshu published note id returned by search, post detail, or the creator note manager."
+    },
+    "expectedTitle": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "Optional exact title guard. When provided, the note title in the creator note manager must match before any deletion is attempted."
+    },
+    "dryRun": {
+      "type": "boolean",
+      "default": true,
+      "description": "Defaults to true. Dry-run inspects the exact creator-center note card and available controls without deleting; dryRun:false permanently deletes the published note and requires explicit owner approval plus --confirm-write."
+    }
+  },
+  "additionalProperties": false
+}

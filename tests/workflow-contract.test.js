@@ -14,6 +14,7 @@ const expectedWorkflowRisks = {
   'get-comment-inbox': 'read',
   'get-post-detail': 'read',
   'list-note-drafts': 'read',
+  'delete-note': 'write',
   'delete-note-draft': 'write',
   'edit-note': 'write',
   'publish-note': 'write',
@@ -37,7 +38,7 @@ function workflowVersionPaths(name) {
   }
 }
 
-test('the real store contains exactly fourteen unique v1 read and write workflows', async t => {
+test('the real store contains exactly fifteen unique v1 read and write workflows', async t => {
   let workflowEntries
   try {
     workflowEntries = await readdir(workflowsDirectory, { withFileTypes: true })
@@ -92,6 +93,7 @@ test('the real store contains exactly fourteen unique v1 read and write workflow
   assert.match(manifests['get-account-profile'].description, /profile|recent notes|account/i)
   assert.match(manifests['get-comment-inbox'].description, /comments|comment manager|reply|comment ids/i)
   assert.match(manifests['list-note-drafts'].description, /list|draft|media|limit/i)
+  assert.match(manifests['delete-note'].description, /delete|published|noteId|dryRun/i)
   assert.match(manifests['delete-note-draft'].description, /delete|draftId|dryRun|confirm-write/i)
   assert.match(manifests[searchWorkflowName].description, /search|keyword/i)
   assert.match(manifests['save-note-draft'].description, /draft|never publishes|dryRun/i)
@@ -108,6 +110,7 @@ test('the real store contains exactly fourteen unique v1 read and write workflow
     'get-comment-inbox': 'get-comment-inbox.params.schema.json',
     'get-post-detail': 'get-post-detail.params.schema.json',
     'list-note-drafts': 'list-note-drafts.params.schema.json',
+    'delete-note': 'delete-note.params.schema.json',
     'delete-note-draft': 'delete-note-draft.params.schema.json',
     'edit-note': 'edit-note.params.schema.json',
     'publish-note': 'publish-note.params.schema.json',
@@ -524,20 +527,23 @@ test('write workflow modules are standalone, gated, and exact about their effect
     throw error
   }
 
-  const [savePaths, publishPaths, replyPaths] = [
+  const [savePaths, publishPaths, replyPaths, deleteNotePaths] = [
     workflowVersionPaths('save-note-draft'),
     workflowVersionPaths('publish-note'),
     workflowVersionPaths('reply-to-comment'),
+    workflowVersionPaths('delete-note'),
   ]
-  const [saveSource, publishSource, replySource] = await Promise.all([
+  const [saveSource, publishSource, replySource, deleteNoteSource] = await Promise.all([
     readFile(savePaths.workflowPath, 'utf8'),
     readFile(publishPaths.workflowPath, 'utf8'),
     readFile(replyPaths.workflowPath, 'utf8'),
+    readFile(deleteNotePaths.workflowPath, 'utf8'),
   ])
-  const [saveWorkflow, publishWorkflow, replyWorkflow] = await Promise.all([
+  const [saveWorkflow, publishWorkflow, replyWorkflow, deleteNoteWorkflow] = await Promise.all([
     import(`${pathToFileURL(savePaths.workflowPath).href}?write-contract=${Date.now()}`),
     import(`${pathToFileURL(publishPaths.workflowPath).href}?write-contract=${Date.now()}`),
     import(`${pathToFileURL(replyPaths.workflowPath).href}?write-contract=${Date.now()}`),
+    import(`${pathToFileURL(deleteNotePaths.workflowPath).href}?write-contract=${Date.now()}`),
   ])
   const editPaths = workflowVersionPaths('edit-note')
   const [editSource, editWorkflow] = await Promise.all([
@@ -548,7 +554,12 @@ test('write workflow modules are standalone, gated, and exact about their effect
   assert.equal(typeof saveWorkflow.default, 'function')
   assert.equal(typeof publishWorkflow.default, 'function')
   assert.equal(typeof replyWorkflow.default, 'function')
+  assert.equal(typeof deleteNoteWorkflow.default, 'function')
   assert.equal(typeof editWorkflow.default, 'function')
+  assert.equal(saveWorkflow.mediaUploadName(0, 'png'), 'xhs-media-01.png')
+  assert.equal(saveWorkflow.mediaUploadName(1, 'png'), 'xhs-media-02.png')
+  assert.equal(publishWorkflow.mediaUploadName(0, 'png'), 'xhs-media-01.png')
+  assert.equal(publishWorkflow.mediaUploadName(1, 'jpeg'), 'xhs-media-02.jpg')
   assert.equal(
     publishWorkflow.normalizeEditableText('\u00a0第一段\u200b  \r\n\r\n第二段\t'),
     '第一段\n\n第二段',
@@ -597,6 +608,18 @@ test('write workflow modules are standalone, gated, and exact about their effect
     replyText: 'reply',
     dryRun: true,
   })
+  assert.deepEqual(deleteNoteWorkflow.normalizeDeleteNoteParams({
+    noteId: ' 6b29e5a4000000000d005c71 ',
+    expectedTitle: ' 测试标题 ',
+  }), {
+    noteId: '6b29e5a4000000000d005c71',
+    expectedTitle: '测试标题',
+    dryRun: true,
+  })
+  assert.throws(
+    () => deleteNoteWorkflow.normalizeDeleteNoteParams({ noteId: '../note' }),
+    error => error?.code === 'INVALID_PARAMS',
+  )
 
   assert.match(saveSource, /dryRun: params\.dryRun !== false/)
   assert.match(publishSource, /dryRun: params\.dryRun !== false/)
@@ -608,6 +631,9 @@ test('write workflow modules are standalone, gated, and exact about their effect
   assert.match(saveSource, /tagsAtEnd/)
   assert.match(saveSource, /previous\.textContent\.endsWith\('\\u00a0'\)/)
   assert.match(saveSource, /dispatchEvent\(new CustomEvent\('save'/)
+  assert.match(saveSource, /prepareMediaUploads/)
+  assert.match(saveSource, /setInputFiles\('input\.upload-input', uploads\)/)
+  assert.doesNotMatch(saveSource, /setInputFiles\('input\.upload-input', normalized\.media\)/)
   assert.doesNotMatch(saveSource, /dispatchEvent\(new CustomEvent\('publish'/)
   assert.match(publishSource, /PUBLISH_FAILED/)
   assert.match(publishSource, /Array\.from\(editor\?\.children \|\| \[\]\)/)
@@ -618,6 +644,9 @@ test('write workflow modules are standalone, gated, and exact about their effect
   assert.match(publishSource, /tagsAtEnd/)
   assert.match(publishSource, /previous\.textContent\.endsWith\('\\u00a0'\)/)
   assert.match(publishSource, /dispatchEvent\(new CustomEvent\('publish'/)
+  assert.match(publishSource, /prepareMediaUploads/)
+  assert.match(publishSource, /setInputFiles\('input\.upload-input', uploads\)/)
+  assert.doesNotMatch(publishSource, /setInputFiles\('input\.upload-input', normalized\.media\)/)
   assert.doesNotMatch(publishSource, /String\(editor\?\.innerText/)
   assert.doesNotMatch(publishSource, /dispatchEvent\(new CustomEvent\('save'/)
   assert.doesNotMatch(publishSource, /save-note-draft/)
@@ -637,4 +666,10 @@ test('write workflow modules are standalone, gated, and exact about their effect
   assert.match(replySource, /COMMENT_NOT_FOUND/)
   assert.match(replySource, /REPLY_FAILED/)
   assert.match(replySource, /get-post-detail --version 1/)
+  assert.match(deleteNoteSource, /NOTE_NOT_FOUND/)
+  assert.match(deleteNoteSource, /NOTE_TARGET_MISMATCH/)
+  assert.match(deleteNoteSource, /NOTE_DELETE_FAILED/)
+  assert.match(deleteNoteSource, /note-card__action-btn--del/)
+  assert.match(deleteNoteSource, /tooltip/i)
+  assert.match(deleteNoteSource, /creator_note_manager_card_absence/)
 })

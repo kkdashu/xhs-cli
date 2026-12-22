@@ -218,6 +218,40 @@ export async function validateLocalMedia(media) {
   return files
 }
 
+const MEDIA_MIME_TYPES = Object.freeze({
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+})
+
+export function mediaUploadName(index, format) {
+  const extension = format === 'jpeg' ? 'jpg' : format
+  return 'xhs-media-' + String(index + 1).padStart(2, '0') + '.' + extension
+}
+
+const prepareMediaUploads = async (files) => {
+  const { readFile } = await import('node:fs/promises')
+  const uploads = []
+  for (let index = 0; index < files.length; index += 1) {
+    const file = files[index]
+    let buffer
+    try {
+      buffer = await readFile(file.path)
+    } catch (error) {
+      throw codedError('INVALID_MEDIA_PATH', 'Could not read media[' + index + '] for upload: ' + file.path, {
+        path: file.path,
+        reason: error?.code === 'ENOENT' ? 'file_not_found' : 'read_failed',
+      })
+    }
+    uploads.push({
+      name: mediaUploadName(index, file.format),
+      mimeType: MEDIA_MIME_TYPES[file.format],
+      buffer,
+    })
+  }
+  return uploads
+}
+
 const inspectCreatorSurface = (page) => page.evaluate(() => {
   const text = String(document.body?.innerText || '')
   const verificationText = (text.match(/请完成安全验证|拖动滑块完成验证|人机验证|安全验证/) || [])[0] || null
@@ -550,7 +584,8 @@ export default async function run({ page, params, log }) {
   await humanGoto(page, PUBLISH_IMAGE_URL)
   await assertPublishSurfaceReady(page, 'pre-upload check')
   await humanPause(300, 600)
-  await page.setInputFiles('input.upload-input', normalized.media)
+  const uploads = await prepareMediaUploads(files)
+  await page.setInputFiles('input.upload-input', uploads)
   await waitForEditor(page)
   await humanFill(page, 'input[placeholder="填写标题会有更多赞哦"]', normalized.title)
   await humanFill(page, '.tiptap-container .ProseMirror', normalized.content)
@@ -605,6 +640,7 @@ export default async function run({ page, params, log }) {
     },
     verification: {
       method: 'creator_note_manager',
+      uploadFileNames: uploads.map((upload) => upload.name),
       managerUrl: NOTE_MANAGER_URL,
       successSignal: signal.successText || 'note_manager_visible',
       titleMatched: published.title === normalized.title,

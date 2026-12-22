@@ -130,6 +130,20 @@
       ]
     },
     {
+      "name": "delete-note",
+      "version": 1,
+      "source": "workflows/xiaohongshu/delete-note.mjs",
+      "paramsSchema": "migrations/delete-note.params.schema.json",
+      "description": "Permanently delete one exact published Xiaohongshu note by noteId and optional expectedTitle; dryRun defaults true and inspects the exact creator note card and delete control without clicking, while dryRun:false requires explicit owner approval plus --confirm-write and verifies the card remains absent from the creator note manager",
+      "risk": "write",
+      "tags": [
+        "xiaohongshu",
+        "note",
+        "delete",
+        "unpublished"
+      ]
+    },
+    {
       "name": "delete-note-draft",
       "version": 1,
       "source": "workflows/xiaohongshu/delete-note-draft.mjs",

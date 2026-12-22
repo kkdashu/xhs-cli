@@ -4,7 +4,7 @@
 
 `xhs-cli` provides the `xhs` command, an agent-first workflow manager and CLI for versioned Xiaohongshu browser automations owned by DeepSeek Harness. The CLI has one operating mode: every command except `help`, `--help`, and `--version` emits exactly one canonical JSON document on stdout, for both success and failure.
 
-The repository bundles fourteen distinct Xiaohongshu workflows, each at version 1: nine read-only workflows and five explicitly approved write workflows. The executable sources live under `workflows/xiaohongshu/` and are declared by `workflows/bundle.json`. Run `xhs install` to populate an empty Harness store, then use `xhs list` to discover the live inventory instead of assuming a name or version exists:
+The repository bundles fifteen distinct Xiaohongshu workflows, each at version 1: nine read-only workflows and six explicitly approved write workflows. The executable sources live under `workflows/xiaohongshu/` and are declared by `workflows/bundle.json`. Run `xhs install` to populate an empty Harness store, then use `xhs list` to discover the live inventory instead of assuming a name or version exists:
 
 | Workflow | Use it for | Boundary |
 |---|---|---|
@@ -17,13 +17,14 @@ The repository bundles fourteen distinct Xiaohongshu workflows, each at version 
 | `get-account-dashboard` | Read creator-center period metrics for the logged-in account and per-note views, comments, likes, collects, and shares from the note manager. | Read-only creator analytics for the current account; period totals and note-manager metrics may update at different times, and unavailable analytics are returned as `null` with limitations. |
 | `get-comment-inbox` | Read comments across recent own notes from the creator comment manager, expand reply threads, mark owner replies, and return exact comment ids. | Read-only comment triage for selected own notes; does not reply, like, delete, or inspect another account's inbox. |
 | `list-note-drafts` | List every browser-local draft for the current Xiaohongshu account across video, image, article, and audio stores, with complete content, tags, uncapped media, kind filtering, newest-first sorting, and explicit draft pagination. | Read-only; does not boot the draft editor or autosave drafts. Media inside each returned draft is never independently capped. |
+| `delete-note` | Permanently delete exactly one published Xiaohongshu note by exact `noteId` and optional `expectedTitle`, after locating the exact creator-center card and confirming its delete control. | Public removal side effect; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Not for browser-local drafts; use `delete-note-draft` for drafts. |
 | `delete-note-draft` | Permanently delete exactly one draft by `draftId` and optional `kind`, after verifying the record, UI item, delete control, and post-delete absence window. | Browser-local destructive side effect; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Never publishes or edits a note. |
 | `edit-note` | Edit exactly one published image note by exact `noteId`, replacing title, complete content, and topics while preserving its media. | Public update side effect; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Not for new publication, draft saves, media replacement, video/long-form content, or comments. |
 | `save-note-draft` | Validate a complete image-note payload and save one unpublished draft in the creator center's browser-local draft box. | Never publishes; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Not for immediate publication, edits, video, long-form articles, or comments. |
 | `publish-note` | Validate and immediately publish one new image note from the logged-in creator center. | Public side effect; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Not for draft-only saves, edits, video/long-form content, or comments. |
 | `reply-to-comment` | Reopen an exact post, verify one exact top-level comment or nested reply id, and reply with the supplied text. | Public side effect; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Not for top-level comments, likes, discovery, or approximate targets. |
 
-Use the existing workflow that matches the capability instead of adding an alias or duplicating an existing workflow under another name. The nine read workflows declare `risk: "read"`; the five write workflows declare `risk: "write"`.
+Use the existing workflow that matches the capability instead of adding an alias or duplicating an existing workflow under another name. The nine read workflows declare `risk: "read"`; the six write workflows declare `risk: "write"`.
 
 Each saved version is one executable JavaScript ES module with the `browser-code-tool` shape:
 
@@ -275,6 +276,10 @@ xhs run list-note-drafts --version 1 \
   --params '{"kind":"image","limit":{"drafts":10}}' \
   --timeout-ms 180000
 
+xhs run delete-note --version 1 \
+  --params '{"noteId":"<exact published note id>","expectedTitle":"<exact title>","dryRun":true}' \
+  --timeout-ms 180000
+
 xhs run delete-note-draft --version 1 \
   --params '{"draftId":"<exact returned draft id>","kind":"image","dryRun":true}' \
   --timeout-ms 180000
@@ -316,7 +321,7 @@ All bundled workflows pace browser interactions with jittered pauses, pointer mo
 
 ### Write Workflows And Explicit Approval
 
-The five `risk: "write"` workflows default to `dryRun: true` inside their parameter contracts. A dry-run validates parameters, opens the real Xiaohongshu surface only as needed, and checks required controls/readiness without deleting, editing, replying, saving, or publishing.
+The six `risk: "write"` workflows default to `dryRun: true` inside their parameter contracts. A dry-run validates parameters, opens the real Xiaohongshu surface only as needed, and checks required controls/readiness without deleting, editing, replying, saving, or publishing.
 
 The CLI adds a separate authorization gate before executor launch. After resolving and validating the stored workflow, a `risk: "write"` execution returns exit `8` and non-retryable `APPROVAL_REQUIRED` when `params.dryRun !== true` and `--confirm-write` is absent. `error.details` contains the exact workflow, version, source hash, sanitized parameters, target, and required flag so an agent can show the complete action to the owner. Nothing from the browser executor runs on this path. A read workflow is unaffected, and `save`/`replace` retain their existing behavior.
 
@@ -325,6 +330,10 @@ Never pass `--confirm-write` on the agent's own initiative. It is permitted only
 ```sh
 xhs run save-note-draft --version 1 \
   --params '{"title":"周末记录","content":"完整正文","tags":["周末去哪玩"],"media":["/absolute/image.png"],"dryRun":true}' \
+  --timeout-ms 180000
+
+xhs run delete-note --version 1 \
+  --params '{"noteId":"<exact published note id>","expectedTitle":"<exact published title>","dryRun":true}' \
   --timeout-ms 180000
 
 xhs run delete-note-draft --version 1 \
@@ -344,14 +353,15 @@ xhs run reply-to-comment --version 1 \
   --timeout-ms 180000
 ```
 
-- `save-note-draft` requires `title` (1-20 characters), complete `content` (1-1000 characters), optional unique `tags` (up to 10, 30 characters each, without `#`), and 1-18 absolute local JPG/JPEG/PNG/WebP `media` paths (nonzero, at most 32 MiB each). Real execution uploads media to the editor, fills the exact form, requests the creator center's `暂存离开` action, and verifies a matching IndexedDB record in `draft-database-v1/image-draft` before returning `status: "draft_saved"`. Xiaohongshu stores these image drafts in the current browser profile, up to 100 drafts, not on the server; `draft.url` is `null`.
+- `save-note-draft` requires `title` (1-20 characters), complete `content` (1-1000 characters), optional unique `tags` (up to 10, 30 characters each, without `#`), and 1-18 absolute local JPG/JPEG/PNG/WebP `media` paths (nonzero, at most 32 MiB each). Real execution uploads the files under unique names (`xhs-media-01.png`, `xhs-media-02.png`, and so on) so duplicate local basenames cannot overwrite each other, fills the exact form, requests the creator center's `暂存离开` action, and verifies a matching IndexedDB record in `draft-database-v1/image-draft` before returning `status: "draft_saved"`. Xiaohongshu stores these image drafts in the current browser profile, up to 100 drafts, not on the server; `draft.url` is `null`.
 - `list-note-drafts` reads `draft-database-v1` object stores (`video-draft`, `image-draft`, `article-draft`, `audio-draft`) and `new-article-drafts/documents` for the current account. Optional `kind` is `all`, `video`, `image`, `article`, or `audio`; `limit.drafts` defaults to `1000` and caps at `1000`; `offset` defaults to `0` and caps at `100000`. It returns `inventory.byKind`, `selection` pagination metadata, full title/content/tags, and complete uncapped media for every returned draft.
+- `delete-note` requires an exact published `noteId` and accepts optional `expectedTitle` plus `dryRun`. Dry-run locates the exact card in the creator note manager and verifies its delete control without clicking. Real execution clicks that exact card's delete control once, confirms only the irreversible delete dialog, and verifies the exact note card remains absent from the creator note manager for four seconds. `NOTE_NOT_FOUND`, `NOTE_TARGET_MISMATCH`, `NOTE_DELETE_UNAVAILABLE`, and `NOTE_DELETE_FAILED` prevent deletion of the wrong note or blind retries.
 - `delete-note-draft` requires an exact `draftId` from `list-note-drafts` and accepts optional `kind` plus `dryRun`. It checks the exact browser-local record and creator-center draft-box item, clicks the delete control only for `dryRun:false`, confirms the irreversible Xiaohongshu prompt once, and verifies the record and UI item remain absent for five seconds. `DRAFT_NOT_FOUND`, `DRAFT_TARGET_AMBIGUOUS`, `DRAFT_DELETE_UNAVAILABLE`, `DRAFT_DELETE_FAILED`, and `DRAFT_DELETE_REAPPEARED` prevent blind deletion retries.
 - `edit-note` requires an exact published `noteId`, replacement `title`, complete `content`, optional unique `tags`, and `dryRun`. Dry-run opens the exact creator edit page and reports the current title, content size, topics, topic-tail state, and preserved media count without changing text. Real execution clears and refills title/content/topics, verifies the exact replacement before submission, requests the `发布` update action once, supports one normal update confirmation when the platform presents it, then reopens the same edit page and verifies persisted title/content/topics plus an unchanged media count before returning `status: "updated"`. Media files are preserved and cannot be replaced by this workflow.
-- `publish-note` accepts the same payload shape and validates local media before navigating. Real execution fills the editor, requests the creator center's `发布` action once, refuses to auto-confirm any additional platform prompt, then verifies a new matching note title/id in the creator note manager before returning `status: "published"` with post id/url and verification fields. It never invokes `save-note-draft` and is not a draft-only workflow.
+- `publish-note` accepts the same payload shape and validates local media before navigating. Real execution uploads the files under unique names so duplicate local basenames cannot overwrite each other, fills the editor, requests the creator center's `发布` action once, refuses to auto-confirm any additional platform prompt, then verifies a new matching note title/id in the creator note manager before returning `status: "published"` with post id/url and verification fields. It never invokes `save-note-draft` and is not a draft-only workflow.
 - `reply-to-comment` requires exact `postId`, `searchKeyword`, `commentId` from `get-post-detail` or `get-comment-inbox`, and `replyText` (at most 1000 characters). It reopens the exact post from search, verifies the exact top-level comment or nested reply DOM id, and confirms the reply control exists in dry-run without clicking it. Real execution opens that exact inline editor, fills `replyText`, submits once, and waits for the new reply node or an authoritative success state before returning `status: "replied"`. Missing post/comment ids return `COMMENT_NOT_FOUND` with a hint to refresh the post detail or comment inbox before asking for fresh approval.
 
-Write workflows emit actionable business codes in `error.details.executorError.code`, including `AUTH_REQUIRED`, `CAPTCHA_REQUIRED`, `CREATOR_ACCESS_REQUIRED`, `MEDIA_REQUIRED`, `INVALID_MEDIA_PATH`, `DRAFT_NOT_FOUND`, `DRAFT_TARGET_AMBIGUOUS`, `DRAFT_DELETE_UNAVAILABLE`, `DRAFT_DELETE_FAILED`, `DRAFT_DELETE_REAPPEARED`, `NOTE_NOT_FOUND`, `NOTE_UPDATE_FAILED`, `NOTE_UPDATE_VERIFY_FAILED`, `DRAFT_SAVE_FAILED`, `PUBLISH_FAILED`, `COMMENT_NOT_FOUND`, and `REPLY_FAILED`. They never return success for a login wall, captcha, missing selector, rejected upload, reappearing deleted draft, rejected edit, changed media count, or unverified side effect.
+Write workflows emit actionable business codes in `error.details.executorError.code`, including `AUTH_REQUIRED`, `CAPTCHA_REQUIRED`, `CREATOR_ACCESS_REQUIRED`, `MEDIA_REQUIRED`, `INVALID_MEDIA_PATH`, `DRAFT_NOT_FOUND`, `DRAFT_TARGET_AMBIGUOUS`, `DRAFT_DELETE_UNAVAILABLE`, `DRAFT_DELETE_FAILED`, `DRAFT_DELETE_REAPPEARED`, `NOTE_NOT_FOUND`, `NOTE_TARGET_MISMATCH`, `NOTE_DELETE_UNAVAILABLE`, `NOTE_DELETE_FAILED`, `NOTE_UPDATE_FAILED`, `NOTE_UPDATE_VERIFY_FAILED`, `DRAFT_SAVE_FAILED`, `PUBLISH_FAILED`, `COMMENT_NOT_FOUND`, and `REPLY_FAILED`. They never return success for a login wall, captcha, missing selector, rejected upload, wrong delete target, reappearing deleted draft, rejected edit, changed media count, or unverified side effect.
 
 With a local JavaScript executor checkout:
 
@@ -381,7 +391,7 @@ Never place credentials in workflow source, parameters, metadata, logs, or error
 
 ## Migration And Current Baseline
 
-The repository ships these fourteen distinct workflows at version 1 through `workflows/bundle.json`: the nine read workflows `authorize-session`, `check-session`, `search-keyword-posts-comments`, `get-post-detail`, `get-account-info`, `get-account-profile`, `get-account-dashboard`, `get-comment-inbox`, and `list-note-drafts`; and the five write workflows `delete-note-draft`, `edit-note`, `save-note-draft`, `publish-note`, and `reply-to-comment`. Use `xhs install` for a fresh store; the equivalent manual `xhs save` baseline is:
+The repository ships these fifteen distinct workflows at version 1 through `workflows/bundle.json`: the nine read workflows `authorize-session`, `check-session`, `search-keyword-posts-comments`, `get-post-detail`, `get-account-info`, `get-account-profile`, `get-account-dashboard`, `get-comment-inbox`, and `list-note-drafts`; and the six write workflows `delete-note`, `delete-note-draft`, `edit-note`, `save-note-draft`, `publish-note`, and `reply-to-comment`. Use `xhs install` for a fresh store; the equivalent manual `xhs save` baseline is:
 
 ```sh
 xhs save authorize-session \
@@ -447,6 +457,13 @@ xhs save list-note-drafts \
   --tag xiaohongshu --tag draft --tag list --tag media \
   --params-schema migrations/list-note-drafts.params.schema.json
 
+xhs save delete-note \
+  --file workflows/xiaohongshu/delete-note.mjs \
+  --description "Permanently delete one exact published Xiaohongshu note by noteId and optional expectedTitle; dryRun defaults true and inspects the exact creator note card and delete control without clicking, while dryRun:false requires explicit owner approval plus --confirm-write and verifies the card remains absent from the creator note manager" \
+  --risk write \
+  --tag xiaohongshu --tag note --tag delete --tag unpublished \
+  --params-schema migrations/delete-note.params.schema.json
+
 xhs save delete-note-draft \
   --file workflows/xiaohongshu/delete-note-draft.mjs \
   --description "Permanently delete exactly one browser-local Xiaohongshu creator draft by exact draftId and optional kind; dryRun defaults true and verifies the record and creator-center delete control without clicking, dryRun:false requires explicit owner approval plus --confirm-write, and never publishes or edits notes" \
@@ -483,7 +500,7 @@ xhs save reply-to-comment \
   --params-schema migrations/reply-to-comment.params.schema.json
 ```
 
-The optional `keyword`, `expandReplies`, and `limit` parameters for search are documented by [the search params schema](migrations/xhs-weekend-script.params.schema.json). `limit` defaults to `{ "posts": 5, "comments": 10, "replies": 20 }` and caps at `{ "posts": 10, "comments": 30, "replies": 50 }`. `limit.media` is intentionally absent and rejected because media is never capped. `get-post-detail` requires `postId` and `searchKeyword`, defaults to `{ "comments": 10, "replies": 20 }`, and uses the same `comments: 30` and `replies: 50` caps. `get-account-profile` accepts an optional Xiaohongshu profile URL or id and defaults `limit.notes` to `10` with a cap of `30`. `get-account-dashboard` accepts `period` (`7d` or `30d`, default `7d`) and `limit.notes` (default and cap `1000`). `get-comment-inbox` accepts `limit.notes` (default `10`, cap `30`) and `limit.comments` (default and cap `1000`). `check-session` accepts only optional `expectedProfileId`. `list-note-drafts` defaults `kind` to `all`, `limit.drafts` to `1000`, and `offset` to `0`; its media arrays are complete and never independently capped. `delete-note-draft` requires `draftId`, accepts optional `kind`, and defaults `dryRun` to `true`. `edit-note` requires exact `noteId`, `title`, and `content`, accepts optional replacement `tags`, preserves media, and defaults `dryRun` to `true`.
+The optional `keyword`, `expandReplies`, and `limit` parameters for search are documented by [the search params schema](migrations/xhs-weekend-script.params.schema.json). `limit` defaults to `{ "posts": 5, "comments": 10, "replies": 20 }` and caps at `{ "posts": 10, "comments": 30, "replies": 50 }`. `limit.media` is intentionally absent and rejected because media is never capped. `get-post-detail` requires `postId` and `searchKeyword`, defaults to `{ "comments": 10, "replies": 20 }`, and uses the same `comments: 30` and `replies: 50` caps. `get-account-profile` accepts an optional Xiaohongshu profile URL or id and defaults `limit.notes` to `10` with a cap of `30`. `get-account-dashboard` accepts `period` (`7d` or `30d`, default `7d`) and `limit.notes` (default and cap `1000`). `get-comment-inbox` accepts `limit.notes` (default `10`, cap `30`) and `limit.comments` (default and cap `1000`). `check-session` accepts only optional `expectedProfileId`. `list-note-drafts` defaults `kind` to `all`, `limit.drafts` to `1000`, and `offset` to `0`; its media arrays are complete and never independently capped. `delete-note` requires `noteId`, accepts optional `expectedTitle`, and defaults `dryRun` to `true`. `delete-note-draft` requires `draftId`, accepts optional `kind`, and defaults `dryRun` to `true`. `edit-note` requires exact `noteId`, `title`, and `content`, accepts optional replacement `tags`, preserves media, and defaults `dryRun` to `true`.
 
 Posts, top-level comments, and replies are the only limited collections. Every selected post returns its complete media collection: `media.returned` equals `media.total`, `media.truncated` is `false`, and no `media.limit` field is emitted. Each media item includes an absolute URL, index, type (`image`, `video`, or `live-photo`), media ID, poster/thumbnail URLs when exposed, dimensions, duration when available, and live-photo status, using `null` for genuinely absent metadata. Reply expansion completeness is reported separately from reply limit truncation.
 
@@ -497,4 +514,4 @@ By default, the CLI stores runtime data under `~/.dsh/browser-workflows/sites/xi
 npm run check
 ```
 
-The suite uses Node's built-in test runner. It covers store isolation, append-only save, explicit in-place replace, bundled-workflow installation and conflict handling, atomic publication, cross-process locking, source syntax checks, manifest and hash integrity, JSON-only envelopes, all stable error categories and exit mappings, credential redaction, bounded executor failures, timeout handling, `--confirm-write` pre-executor gating, and the fourteen-workflow real Harness store and schema contracts.
+The suite uses Node's built-in test runner. It covers store isolation, append-only save, explicit in-place replace, bundled-workflow installation and conflict handling, atomic publication, cross-process locking, source syntax checks, manifest and hash integrity, JSON-only envelopes, all stable error categories and exit mappings, credential redaction, bounded executor failures, timeout handling, `--confirm-write` pre-executor gating, unique media upload names, and the fifteen-workflow real Harness store and schema contracts.
