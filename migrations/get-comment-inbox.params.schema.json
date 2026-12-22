@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "limit": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {
+        "notes": 10,
+        "comments": 1000
+      },
+      "properties": {
+        "notes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 10,
+          "description": "Maximum number of own notes to scan from the creator note manager, newest first; values are floored and capped at 30."
+        },
+        "comments": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 1000,
+          "description": "Maximum total number of comment nodes, including replies, to return across the scanned notes; values are floored and capped at 1000."
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

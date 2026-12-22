@@ -7,7 +7,7 @@ description: Use when installing, discovering, inspecting, saving, replacing, ve
 
 Use `xhs` as the only interface to stored browser workflows. Do not invent workflow paths, edit files under `$DSH_HOME/browser-workflows`, or invoke `browser-code-tool` directly for a saved workflow.
 
-The `xhs-cli` repository bundles twelve distinct Xiaohongshu workflows, each at version 1. On a fresh checkout run `xhs install` to populate the configured Harness store, then discover the live inventory with `xhs list` rather than assuming a workflow or version exists:
+The `xhs-cli` repository bundles fourteen distinct Xiaohongshu workflows, each at version 1. On a fresh checkout run `xhs install` to populate the configured Harness store, then discover the live inventory with `xhs list` rather than assuming a workflow or version exists:
 
 - **`authorize-session`** opens the Xiaohongshu creator login in the persistent Playwright CLI Chrome profile and verifies authorization. When login is required it returns `authorization_required`, `actionRequired: "scan_qr"`, and only the cropped QR element PNG in `qrCode.dataUrl`; it never returns a full-page screenshot or enters credentials. Send only the QR image to the owner, keep the Playwright CLI session open, then rerun `authorize-session` after scanning.
 - **`check-session`** checks readiness, login or verification state, and an optional expected profile id. Expected states such as `login_required`, `verification_required`, and `account_mismatch` are structured success results, not crashes.
@@ -15,6 +15,8 @@ The `xhs-cli` repository bundles twelve distinct Xiaohongshu workflows, each at 
 - **`get-post-detail`** reopens exactly one known post from its required `postId` and `searchKeyword`, verifies the selected post id, and returns the same rich post schema as search without substituting another post.
 - **`get-account-info`** reads identity fields for the currently logged-in account only. It accepts no parameters and returns account id, nickname, red id, small/large avatar URLs, normalized bio and display placeholder, gender code/label, profile location, IP location, profile URL, and account state without notes, stats, comments, cookies, or access tokens. Use `get-account-profile` when recent notes, public stats, or another profile are needed.
 - **`get-account-profile`** reads one logged-in or public profile and its recent visible notes, with profile stats, note metadata, and explicit note limits.
+- **`get-account-dashboard`** reads the current logged-in account's creator-center dashboard. Optional `period` is `7d` (default) or `30d`; optional `limit.notes` defaults to and caps at `1000`. It returns the statistic range, twelve account-level metrics with raw and parsed values, and own notes with views, comments, likes, collects, shares, publication text, URL, and count/truncation metadata. Unavailable values are `null`; period overview and note-manager metrics may update at different times, so report both instead of inferring one from the other.
+- **`get-comment-inbox`** reads comments across recent own notes through the creator-center comment manager. Optional `limit.notes` defaults to `10` and caps at `30`; optional `limit.comments` defaults to and caps at `1000` for top-level comments and expanded replies together. Each note/thread includes exact `commentId`, author, content, date, location, likes, owner-reply status, `unreplied`, and reply completeness; pending comments are counted but not returned. Use its exact ids with `reply-to-comment`.
 - **`list-note-drafts`** lists every browser-local draft for the current Xiaohongshu account across video, image, article, and audio stores. It supports optional `kind` (`all`, `video`, `image`, `article`, `audio`), `limit.drafts` (default and cap `1000`), and `offset`, returning complete title/content/tags, inventory counts, pagination metadata, and uncapped media for every returned draft.
 - **`delete-note-draft`** permanently deletes one exact browser-local draft by required `draftId` and optional `kind`. `dryRun` defaults to `true` and verifies the record, draft-box item, and delete control without clicking; `dryRun:false` requires explicit approval plus `--confirm-write` and confirms the irreversible Xiaohongshu prompt once. Do not use it for publishing or editing notes, or retry after `DRAFT_DELETE_FAILED` or `DRAFT_DELETE_REAPPEARED` without inspecting open creator tabs first.
 - **`edit-note`** updates exactly one existing published image note by required `noteId`, `title`, and complete `content`, with optional replacement `tags`, while preserving media. `dryRun` defaults to `true` and reports the current title, content size, topics, topic-tail state, and media count without changing text; `dryRun:false` has a public side effect and requires explicit approval plus `--confirm-write`. It verifies the exact replacement before submission, requests the update action once, then reopens the same edit page and verifies persisted title/content/topics plus unchanged media count. Do not use it for new publication, draft saves, media replacement, video, long-form content, or comments.
@@ -22,7 +24,7 @@ The `xhs-cli` repository bundles twelve distinct Xiaohongshu workflows, each at 
 - **`publish-note`** immediately publishes one new image note from the same required note payload. `dryRun` defaults to `true`; `dryRun:false` has a public side effect and requires explicit approval plus `--confirm-write`. Do not use it for draft-only saves, edits, video, long-form content, or comments.
 - **`reply-to-comment`** replies once to one exact top-level comment or nested reply id from `get-post-detail`, using required `postId`, `searchKeyword`, `commentId`, and `replyText`. `dryRun` defaults to `true` and verifies the target without clicking or typing; `dryRun:false` has a public side effect and requires explicit approval plus `--confirm-write`. Do not use it for top-level comments, likes, discovery, or approximate targets.
 
-Choose the existing workflow matching the capability. Do not add aliases or duplicate a saved workflow under another name. The first seven workflows declare `risk: "read"`; the last five declare `risk: "write"`.
+Choose the existing workflow matching the capability. Do not add aliases or duplicate a saved workflow under another name. The first nine workflows declare `risk: "read"`; the last five declare `risk: "write"`.
 
 ## Output Contract
 
@@ -84,6 +86,14 @@ xhs run get-account-profile --version 1 \
   --params '{"limit":{"notes":3}}' \
   --timeout-ms 180000
 
+xhs run get-account-dashboard --version 1 \
+  --params '{"period":"7d","limit":{"notes":20}}' \
+  --timeout-ms 180000
+
+xhs run get-comment-inbox --version 1 \
+  --params '{"limit":{"notes":10,"comments":1000}}' \
+  --timeout-ms 180000
+
 xhs run search-keyword-posts-comments --version 1 \
   --params '{"keyword":"周末去哪玩"}' \
   --timeout-ms 180000
@@ -122,7 +132,7 @@ xhs run reply-to-comment --version 1 \
 
 On success, `data` includes resolved workflow `name`, `version`, `sourceSha256`, `path`, executor `result`, `logs`, and `screenshot` when provided. Exit code `0` means both the executor and the CLI reported success.
 
-Use `get-account-profile` without `profileUrl` to read the logged-in account, or pass one Xiaohongshu `https://www.xiaohongshu.com/user/profile/<id>` URL or profile id. Never use keyword search to duplicate this single-profile read. Use `get-post-detail` only after obtaining a current `postId` and its matching `searchKeyword`; do not pass an unrelated fallback post id.
+Use `get-account-profile` without `profileUrl` to read the logged-in account, or pass one Xiaohongshu `https://www.xiaohongshu.com/user/profile/<id>` URL or profile id. Never use keyword search to duplicate this single-profile read. Use `get-account-dashboard` for creator-center period analytics and own-note operational metrics, and `get-comment-inbox` for comment triage across recent own notes. Use `get-post-detail` only after obtaining a current `postId` and its matching `searchKeyword`; do not pass an unrelated fallback post id. For a reply, use an exact `commentId` from `get-comment-inbox` or `get-post-detail`, and do not reuse prior approval if the comment thread changed.
 
 ## Write Authorization
 
@@ -156,13 +166,14 @@ For `WORKFLOW_EXECUTION_FAILED`, branch on `error.details.executorError.code` an
 - `POST_NOT_FOUND`: rerun `search-keyword-posts-comments` for a fresh post id and keyword; never substitute another post.
 - `ACCOUNT_NOT_FOUND`: verify the Xiaohongshu profile URL or id before retrying `get-account-profile`.
 - `INVALID_PROFILE_URL`: pass only a Xiaohongshu profile URL or profile id, or omit `profileUrl` for the logged-in account.
+- `CREATOR_ACCESS_REQUIRED`: the current account cannot access the creator-center surface required by the workflow; verify creator access before retrying.
 - `DRAFT_STORAGE_UNAVAILABLE`: the Playwright CLI browser context does not expose IndexedDB enumeration; repair the browser runtime before retrying draft workflows.
 - `DRAFT_READ_FAILED`: inspect the bounded error message and Chrome profile storage state before rerunning `list-note-drafts`.
 - `QR_CODE_UNAVAILABLE`: the login page did not expose a scannable QR element or QR-mode switch; inspect the Playwright CLI Chrome page and retry `authorize-session`.
 - `PAGE_CHANGED`: the Xiaohongshu layout or selectors changed; repair the saved workflow before retrying.
 - `UNAVAILABLE`: Xiaohongshu could not be reached or resolved; check Playwright CLI Chrome connectivity and retry.
 
-The write workflows additionally emit `CREATOR_ACCESS_REQUIRED`, `DRAFT_NOT_FOUND`, `DRAFT_TARGET_AMBIGUOUS`, `DRAFT_DELETE_UNAVAILABLE`, `DRAFT_DELETE_FAILED`, `DRAFT_DELETE_REAPPEARED`, `NOTE_NOT_FOUND`, `NOTE_UPDATE_FAILED`, `NOTE_UPDATE_VERIFY_FAILED`, `MEDIA_REQUIRED`, `INVALID_MEDIA_PATH`, `DRAFT_SAVE_FAILED`, `PUBLISH_FAILED`, `COMMENT_NOT_FOUND`, and `REPLY_FAILED` in `error.details.executorError.code`. Correct the local file or page state named in the concise message. Never retry a failed or unverified write automatically when the response says it may have executed; inspect the account/thread first and obtain fresh owner approval before another attempt.
+The write workflows additionally emit `DRAFT_NOT_FOUND`, `DRAFT_TARGET_AMBIGUOUS`, `DRAFT_DELETE_UNAVAILABLE`, `DRAFT_DELETE_FAILED`, `DRAFT_DELETE_REAPPEARED`, `NOTE_NOT_FOUND`, `NOTE_UPDATE_FAILED`, `NOTE_UPDATE_VERIFY_FAILED`, `MEDIA_REQUIRED`, `INVALID_MEDIA_PATH`, `DRAFT_SAVE_FAILED`, `PUBLISH_FAILED`, `COMMENT_NOT_FOUND`, and `REPLY_FAILED` in `error.details.executorError.code`. Correct the local file or page state named in the concise message. Never retry a failed or unverified write automatically when the response says it may have executed; inspect the account/thread first and obtain fresh owner approval before another attempt.
 
 ## Save And Replace
 

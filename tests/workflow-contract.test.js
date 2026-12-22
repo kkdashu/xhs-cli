@@ -8,8 +8,10 @@ import { resolveRuntimeConfig } from '../src/config.js'
 const expectedWorkflowRisks = {
   'authorize-session': 'read',
   'check-session': 'read',
+  'get-account-dashboard': 'read',
   'get-account-info': 'read',
   'get-account-profile': 'read',
+  'get-comment-inbox': 'read',
   'get-post-detail': 'read',
   'list-note-drafts': 'read',
   'delete-note-draft': 'write',
@@ -35,7 +37,7 @@ function workflowVersionPaths(name) {
   }
 }
 
-test('the real store contains exactly twelve unique v1 read and write workflows', async t => {
+test('the real store contains exactly fourteen unique v1 read and write workflows', async t => {
   let workflowEntries
   try {
     workflowEntries = await readdir(workflowsDirectory, { withFileTypes: true })
@@ -78,9 +80,11 @@ test('the real store contains exactly twelve unique v1 read and write workflows'
 
   assert.match(manifests['check-session'].description, /session|login|verification|readiness/i)
   assert.match(manifests['authorize-session'].description, /authorization|QR|Playwright CLI/i)
+  assert.match(manifests['get-account-dashboard'].description, /dashboard|creator|note metrics/i)
   assert.match(manifests['get-account-info'].description, /identity|account|nickname|bio/i)
   assert.match(manifests['get-post-detail'].description, /one|post|detail|reopen/i)
   assert.match(manifests['get-account-profile'].description, /profile|recent notes|account/i)
+  assert.match(manifests['get-comment-inbox'].description, /comments|comment manager|reply|comment ids/i)
   assert.match(manifests['list-note-drafts'].description, /list|draft|media|limit/i)
   assert.match(manifests['delete-note-draft'].description, /delete|draftId|dryRun|confirm-write/i)
   assert.match(manifests[searchWorkflowName].description, /search|keyword/i)
@@ -92,8 +96,10 @@ test('the real store contains exactly twelve unique v1 read and write workflows'
   for (const [name, schemaFile] of Object.entries({
     'authorize-session': 'authorize-session.params.schema.json',
     'check-session': 'check-session.params.schema.json',
+    'get-account-dashboard': 'get-account-dashboard.params.schema.json',
     'get-account-info': 'get-account-info.params.schema.json',
     'get-account-profile': 'get-account-profile.params.schema.json',
+    'get-comment-inbox': 'get-comment-inbox.params.schema.json',
     'get-post-detail': 'get-post-detail.params.schema.json',
     'list-note-drafts': 'list-note-drafts.params.schema.json',
     'delete-note-draft': 'delete-note-draft.params.schema.json',
@@ -410,6 +416,74 @@ test('logged-in account info workflow is self-only, secret-free, and normalizes 
   assert.match(source, /secretFieldsOmitted/)
   assert.doesNotMatch(source, /xsec_token/)
   assert.doesNotMatch(source, /document\.cookie/)
+})
+
+test('account dashboard and comment inbox workflows expose bounded creator operations data', async t => {
+  const dashboardPaths = workflowVersionPaths('get-account-dashboard')
+  const inboxPaths = workflowVersionPaths('get-comment-inbox')
+  let dashboardSource
+  let inboxSource
+  try {
+    [dashboardSource, inboxSource] = await Promise.all([
+      readFile(dashboardPaths.workflowPath, 'utf8'),
+      readFile(inboxPaths.workflowPath, 'utf8'),
+    ])
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      t.skip('real Harness workflow store is unavailable')
+      return
+    }
+    throw error
+  }
+
+  const [dashboardWorkflow, inboxWorkflow] = await Promise.all([
+    import(`${pathToFileURL(dashboardPaths.workflowPath).href}?dashboard-contract=${Date.now()}`),
+    import(`${pathToFileURL(inboxPaths.workflowPath).href}?inbox-contract=${Date.now()}`),
+  ])
+
+  assert.deepEqual(dashboardWorkflow.normalizeDashboardParams(undefined), {
+    period: '7d',
+    limit: { notes: 1000 },
+  })
+  assert.deepEqual(dashboardWorkflow.normalizeDashboardParams({ period: '30d', limit: { notes: 2.9 } }), {
+    period: '30d',
+    limit: { notes: 2 },
+  })
+  assert.throws(
+    () => dashboardWorkflow.normalizeDashboardParams({ period: '14d' }),
+    error => error?.code === 'INVALID_PARAMS',
+  )
+  assert.equal(dashboardWorkflow.parseDashboardNumber('1.2万'), 12000)
+  assert.equal(dashboardWorkflow.parseDashboardNumber('0%'), 0)
+
+  assert.deepEqual(inboxWorkflow.normalizeCommentInboxParams(undefined), {
+    limit: { notes: 10, comments: 1000 },
+  })
+  assert.deepEqual(inboxWorkflow.normalizeCommentInboxParams({ limit: { notes: 3.9, comments: 200 } }), {
+    limit: { notes: 3, comments: 200 },
+  })
+  assert.throws(
+    () => inboxWorkflow.normalizeCommentInboxParams({ limit: { comments: 0 } }),
+    error => error?.code === 'INVALID_PARAMS',
+  )
+  assert.equal(inboxWorkflow.parseCommentMetricNumber('2'), 2)
+
+  assert.match(dashboardSource, /AUTH_REQUIRED/)
+  assert.match(dashboardSource, /CREATOR_ACCESS_REQUIRED/)
+  assert.match(dashboardSource, /PAGE_CHANGED/)
+  assert.match(dashboardSource, /grouped-note-data-group/)
+  assert.match(dashboardSource, /note-card__stat/)
+  assert.match(dashboardSource, /netFollowerGain/)
+  assert.match(dashboardSource, /coverClickRatePercent/)
+
+  assert.match(inboxSource, /AUTH_REQUIRED/)
+  assert.match(inboxSource, /CREATOR_ACCESS_REQUIRED/)
+  assert.match(inboxSource, /PAGE_CHANGED/)
+  assert.match(inboxSource, /comment-manager__reply/)
+  assert.match(inboxSource, /data-comment-id/)
+  assert.match(inboxSource, /repliedByOwner/)
+  assert.match(inboxSource, /unreplied/)
+  assert.match(inboxSource, /展开\.\*回复/)
 })
 
 test('write workflow modules are standalone, gated, and exact about their effects', async t => {

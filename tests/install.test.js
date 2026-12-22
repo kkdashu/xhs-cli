@@ -14,8 +14,10 @@ const expectedWorkflowNames = [
   'check-session',
   'delete-note-draft',
   'edit-note',
+  'get-account-dashboard',
   'get-account-info',
   'get-account-profile',
+  'get-comment-inbox',
   'get-post-detail',
   'list-note-drafts',
   'publish-note',
@@ -55,7 +57,7 @@ test('bundled Xiaohongshu workflows are complete and install idempotently', asyn
 
   const manager = new WorkflowManager({ storeRoot: join(directory, 'store'), site: 'xiaohongshu' })
   const first = await installBundledWorkflows(manager)
-  assert.deepEqual(first.summary, { total: 12, installed: 12, skipped: 0 })
+  assert.deepEqual(first.summary, { total: 14, installed: 14, skipped: 0 })
   assert.equal(first.workflows.every((workflow) => workflow.status === 'installed'), true)
 
   const listed = await manager.list()
@@ -63,7 +65,7 @@ test('bundled Xiaohongshu workflows are complete and install idempotently', asyn
   assert.equal(listed.workflows.every((workflow) => workflow.version === 1), true)
 
   const second = await installBundledWorkflows(manager)
-  assert.deepEqual(second.summary, { total: 12, installed: 0, skipped: 12 })
+  assert.deepEqual(second.summary, { total: 14, installed: 0, skipped: 14 })
   assert.equal(second.workflows.every((workflow) => workflow.status === 'already_installed'), true)
 })
 
@@ -101,11 +103,11 @@ test('xhs install is exposed as a JSON CLI command without workflow positionals'
   assert.equal(envelope.ok, true)
   assert.equal(envelope.command, 'install')
   assert.equal(envelope.site, 'xiaohongshu')
-  assert.deepEqual(envelope.data.summary, { total: 12, installed: 12, skipped: 0 })
+  assert.deepEqual(envelope.data.summary, { total: 14, installed: 14, skipped: 0 })
 
   const repeated = await runCli(['--store-root', storeRoot, 'install'])
   assert.equal(repeated.code, 0)
-  assert.deepEqual(JSON.parse(repeated.stdout).data.summary, { total: 12, installed: 0, skipped: 12 })
+  assert.deepEqual(JSON.parse(repeated.stdout).data.summary, { total: 14, installed: 0, skipped: 14 })
 
   const invalid = await runCli(['--store-root', storeRoot, 'install', 'extra'])
   assert.equal(invalid.code, 2)

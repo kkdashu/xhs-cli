@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "period": {
+      "type": "string",
+      "enum": [
+        "7d",
+        "30d"
+      ],
+      "default": "7d",
+      "description": "Creator-center overview period: recent 7 days or recent 30 days."
+    },
+    "limit": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {
+        "notes": 1000
+      },
+      "properties": {
+        "notes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 1000,
+          "description": "Maximum number of own notes to return from the creator note manager, newest first; values are floored and capped at 1000."
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

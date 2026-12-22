@@ -8,6 +8,8 @@ const checkSessionSchemaUrl = new URL('../migrations/check-session.params.schema
 const postDetailSchemaUrl = new URL('../migrations/get-post-detail.params.schema.json', import.meta.url)
 const accountProfileSchemaUrl = new URL('../migrations/get-account-profile.params.schema.json', import.meta.url)
 const accountInfoSchemaUrl = new URL('../migrations/get-account-info.params.schema.json', import.meta.url)
+const accountDashboardSchemaUrl = new URL('../migrations/get-account-dashboard.params.schema.json', import.meta.url)
+const commentInboxSchemaUrl = new URL('../migrations/get-comment-inbox.params.schema.json', import.meta.url)
 const listDraftSchemaUrl = new URL('../migrations/list-note-drafts.params.schema.json', import.meta.url)
 const deleteDraftSchemaUrl = new URL('../migrations/delete-note-draft.params.schema.json', import.meta.url)
 const saveDraftSchemaUrl = new URL('../migrations/save-note-draft.params.schema.json', import.meta.url)
@@ -23,6 +25,8 @@ const workflowNames = [
   'get-post-detail',
   'get-account-profile',
   'get-account-info',
+  'get-account-dashboard',
+  'get-comment-inbox',
   'list-note-drafts',
   'delete-note-draft',
   'edit-note',
@@ -70,6 +74,27 @@ test('account info workflow schema accepts an empty object only', async () => {
   assert.deepEqual(schema.properties, {})
   assert.equal(schema.additionalProperties, false)
   assert.match(schema.description, /logged-in|identity/i)
+})
+
+test('dashboard and comment inbox schemas bound periods, notes, and comments', async () => {
+  const dashboard = JSON.parse(await readFile(accountDashboardSchemaUrl, 'utf8'))
+  const inbox = JSON.parse(await readFile(commentInboxSchemaUrl, 'utf8'))
+
+  assert.deepEqual(dashboard.properties.period.enum, ['7d', '30d'])
+  assert.equal(dashboard.properties.period.default, '7d')
+  assert.deepEqual(dashboard.properties.limit.default, { notes: 1000 })
+  assert.equal(dashboard.properties.limit.properties.notes.minimum, 1)
+  assert.equal(dashboard.properties.limit.properties.notes.maximum, 1000)
+  assert.equal(dashboard.properties.limit.additionalProperties, false)
+  assert.equal(dashboard.additionalProperties, false)
+
+  assert.deepEqual(inbox.properties.limit.default, { notes: 10, comments: 1000 })
+  assert.equal(inbox.properties.limit.properties.notes.minimum, 1)
+  assert.equal(inbox.properties.limit.properties.notes.maximum, 30)
+  assert.equal(inbox.properties.limit.properties.comments.minimum, 1)
+  assert.equal(inbox.properties.limit.properties.comments.maximum, 1000)
+  assert.equal(inbox.properties.limit.additionalProperties, false)
+  assert.equal(inbox.additionalProperties, false)
 })
 
 test('draft list and delete workflows document complete inventory and exact approval targets', async () => {
@@ -176,7 +201,7 @@ test('write workflows require complete note content or exact reply targets and d
   assert.equal(reply.additionalProperties, false)
 })
 
-test('README and DSH skill document all twelve workflows, write approval, JSON output, and errors', async () => {
+test('README and DSH skill document all fourteen workflows, write approval, JSON output, and errors', async () => {
   const readme = await readFile(readmeUrl, 'utf8')
   const skill = await readFile(skillUrl, 'utf8')
 

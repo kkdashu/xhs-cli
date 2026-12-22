@@ -88,6 +88,34 @@
       ]
     },
     {
+      "name": "get-account-dashboard",
+      "version": 1,
+      "source": "workflows/xiaohongshu/get-account-dashboard.mjs",
+      "paramsSchema": "migrations/get-account-dashboard.params.schema.json",
+      "description": "Read the current logged-in account's creator-center dashboard period metrics and own note metrics from the creator home and note manager, including impressions, views, rates, likes, comments, collects, shares, follower changes, visitors, and per-note views/comments/likes/collects/shares",
+      "risk": "read",
+      "tags": [
+        "xiaohongshu",
+        "account",
+        "dashboard",
+        "analytics"
+      ]
+    },
+    {
+      "name": "get-comment-inbox",
+      "version": 1,
+      "source": "workflows/xiaohongshu/get-comment-inbox.mjs",
+      "paramsSchema": "migrations/get-comment-inbox.params.schema.json",
+      "description": "Read comments across recent own Xiaohongshu notes from the creator comment manager, expanding visible reply threads and returning post context, commenter, content, owner reply status, and exact comment ids",
+      "risk": "read",
+      "tags": [
+        "xiaohongshu",
+        "comments",
+        "inbox",
+        "account"
+      ]
+    },
+    {
       "name": "list-note-drafts",
       "version": 1,
       "source": "workflows/xiaohongshu/list-note-drafts.mjs",
