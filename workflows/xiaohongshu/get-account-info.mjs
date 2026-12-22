@@ -3,6 +3,13 @@ const PROFILE_BASE = 'https://www.xiaohongshu.com/user/profile/'
 const PROFILE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const randomInteger = (minimum, maximum) => minimum + Math.floor(Math.random() * (maximum - minimum + 1))
+const humanPause = (minimum = 450, maximum = 900) => sleep(randomInteger(minimum, maximum))
+const humanGoto = async (page, url) => {
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanPause(750, 1350)
+  return response
+}
 
 const codedError = (code, message, details = {}) => {
   const error = new Error(message)
@@ -183,7 +190,7 @@ export default async function run({ page, params, log }) {
   normalizeAccountInfoParams(params)
 
   try {
-    await page.goto(EXPLORE_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    await humanGoto(page, EXPLORE_URL)
   } catch (error) {
     throw codedError('UNAVAILABLE', 'Could not load Xiaohongshu to read the logged-in account: ' + String(error?.message || error).slice(0, 240))
   }
@@ -192,8 +199,9 @@ export default async function run({ page, params, log }) {
   for (let attempt = 0; attempt < 30; attempt += 1) {
     session = await inspectSessionPage(page)
     if (session.verificationText || session.loginWall || session.loggedIn === false || session.loggedIn === true) break
-    await sleep(400)
+    await humanPause(350, 650)
   }
+  await humanPause(450, 850)
   if (session?.verificationText) {
     throw codedError('CAPTCHA_REQUIRED', 'Complete Xiaohongshu verification in Playwright CLI Chrome, then retry get-account-info.')
   }
@@ -209,7 +217,7 @@ export default async function run({ page, params, log }) {
 
   const profileUrl = PROFILE_BASE + encodeURIComponent(session.info.userId)
   try {
-    await page.goto(profileUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    await humanGoto(page, profileUrl)
   } catch (error) {
     throw codedError('UNAVAILABLE', 'Could not load the logged-in Xiaohongshu profile: ' + String(error?.message || error).slice(0, 240))
   }
@@ -219,7 +227,7 @@ export default async function run({ page, params, log }) {
     profile = await inspectProfilePage(page)
     if (profile.verificationText || profile.loginWall || profile.notFound) break
     if (profile.pathProfileId === session.info.userId && profile.hasProfile && (profile.nickname || profile.redId)) break
-    await sleep(400)
+    await humanPause(350, 650)
   }
   if (profile?.verificationText) {
     throw codedError('CAPTCHA_REQUIRED', 'Complete Xiaohongshu verification in Playwright CLI Chrome, then retry get-account-info.')

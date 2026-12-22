@@ -67,6 +67,12 @@ const humanWheelPage = async (page) => {
   }
 }
 
+const humanGoto = async (page, url) => {
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanPause(750, 1350)
+  return response
+}
+
 const codedError = (code, message, details = {}) => {
   const error = new Error(message)
   error.name = 'XiaohongshuWorkflowError'
@@ -398,11 +404,10 @@ export default async function run({ page, params, log }) {
   const normalized = normalizeDashboardParams(params)
 
   try {
-    await page.goto(HOME_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    await humanGoto(page, HOME_URL)
   } catch (error) {
     throw codedError('UNAVAILABLE', 'Could not load the Xiaohongshu creator dashboard: ' + String(error?.message || error).slice(0, 240))
   }
-  await humanPause(900, 1550)
   await waitForHomeReady(page)
   await selectPeriod(page, normalized.period)
   const home = await waitForHomeMetrics(page, PERIOD_LABELS[normalized.period])
@@ -416,11 +421,10 @@ export default async function run({ page, params, log }) {
   const metricDetails = Object.fromEntries(metricKeys.map((key) => [key, metricRaw(home.blocks, key)]))
 
   try {
-    await page.goto(NOTE_MANAGER_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    await humanGoto(page, NOTE_MANAGER_URL)
   } catch (error) {
     throw codedError('UNAVAILABLE', 'Could not load the Xiaohongshu creator note manager: ' + String(error?.message || error).slice(0, 240))
   }
-  await humanPause(850, 1450)
   await waitForNoteManager(page)
   const noteManager = await loadNoteCards(page, normalized.limit.notes)
   const selected = noteManager.notes.slice(0, normalized.limit.notes)

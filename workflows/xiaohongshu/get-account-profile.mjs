@@ -5,6 +5,40 @@ const DEFAULT_NOTE_LIMIT = 10;
 const MAX_NOTE_LIMIT = 30;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const randomInteger = (minimum, maximum) => minimum + Math.floor(Math.random() * (maximum - minimum + 1));
+const humanPause = (minimum = 450, maximum = 900) => sleep(randomInteger(minimum, maximum));
+const humanWheelPage = async (page) => {
+  const state = await page.evaluate(() => {
+    const candidates = Array.from(document.querySelectorAll('*')).flatMap((element) => {
+      const style = getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      const remaining = element.scrollHeight - element.clientHeight - element.scrollTop;
+      if (!/auto|scroll/.test(style.overflowY) || rect.width <= 0 || rect.height <= 0 || remaining <= 60) return [];
+      return [{ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, remaining }];
+    }).sort((left, right) => right.remaining - left.remaining);
+    if (candidates.length > 0) return candidates[0];
+    return {
+      x: Math.max(1, window.innerWidth / 2),
+      y: Math.max(1, window.innerHeight / 2),
+      remaining: Math.max(0, Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0) - window.innerHeight - window.scrollY),
+    };
+  });
+  let remaining = state.remaining;
+  if (remaining <= 40) return;
+  await page.mouse.move(state.x, state.y, { steps: randomInteger(5, 9) });
+  await humanPause(140, 280);
+  for (let step = 0; step < 4 && remaining > 20; step += 1) {
+    const distance = Math.min(remaining, randomInteger(320, 560));
+    await page.mouse.wheel(0, distance);
+    remaining -= distance;
+    await humanPause(220, 480);
+  }
+};
+const humanGoto = async (page, url) => {
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await humanPause(750, 1350);
+  return response;
+};
 
 const codedError = (code, message) => {
   const error = new Error(message);
@@ -143,7 +177,7 @@ export default async function run({ page, params, log }) {
 
   if (params?.profileUrl === undefined) {
     try {
-      await page.goto(EXPLORE_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      await humanGoto(page, EXPLORE_URL);
     } catch (error) {
       throw codedError(
         'UNAVAILABLE',
@@ -154,8 +188,9 @@ export default async function run({ page, params, log }) {
     for (let attempt = 0; attempt < 20; attempt += 1) {
       selfState = await inspectPage(page);
       if (selfState.verificationText || selfState.loggedIn === false || selfState.loggedIn === true) break;
-      await sleep(400);
+      await humanPause(350, 650);
     }
+    await humanPause(450, 850);
     if (selfState?.verificationText) {
       throw codedError('CAPTCHA_REQUIRED', 'Complete Xiaohongshu verification in Playwright CLI Chrome, then retry get-account-profile.');
     }
@@ -194,7 +229,7 @@ export default async function run({ page, params, log }) {
   }
 
   try {
-    await page.goto(target.profileUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await humanGoto(page, target.profileUrl);
   } catch (error) {
     throw codedError(
       'UNAVAILABLE',
@@ -208,8 +243,9 @@ export default async function run({ page, params, log }) {
     if (pageState.verificationText) break;
     if (pageState.notFound) break;
     if (pageState.hasProfile && (pageState.hasBasicInfo || attempt >= 8)) break;
-    await sleep(400);
+    await humanPause(350, 650);
   }
+  await humanPause(450, 850);
 
   if (pageState?.verificationText) {
     throw codedError('CAPTCHA_REQUIRED', 'Complete Xiaohongshu verification in Playwright CLI Chrome, then retry get-account-profile.');
@@ -268,8 +304,8 @@ export default async function run({ page, params, log }) {
     if (counts.total !== null && counts.loaded >= counts.total) break;
     if (counts.loaded === previousLoaded && attempt > 0) break;
     previousLoaded = counts.loaded;
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await sleep(900);
+    await humanWheelPage(page);
+    await humanPause(750, 1200);
   }
 
   const extracted = await page.evaluate(({ targetProfileId, noteLimit }) => {

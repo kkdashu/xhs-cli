@@ -9,6 +9,56 @@ const DRAFT_LOCATIONS = Object.freeze([
 ])
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const randomInteger = (minimum, maximum) => minimum + Math.floor(Math.random() * (maximum - minimum + 1))
+const humanPause = (minimum = 450, maximum = 900) => sleep(randomInteger(minimum, maximum))
+
+const humanClickPoint = async (page, point) => {
+  const targetX = point.x + (Math.random() - 0.5) * 4
+  const targetY = point.y + (Math.random() - 0.5) * 4
+  const startX = Math.max(1, targetX - randomInteger(28, 76))
+  const startY = Math.max(1, targetY - randomInteger(14, 46))
+  const steps = randomInteger(6, 10)
+  for (let step = 1; step <= steps; step += 1) {
+    const progress = step / steps
+    await page.cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: startX + (targetX - startX) * progress,
+      y: startY + (targetY - startY) * progress + Math.sin(progress * Math.PI) * randomInteger(-8, 8),
+    })
+    await humanPause(35, 75)
+  }
+  await humanPause(90, 210)
+  await page.cdp('Input.dispatchMouseEvent', {
+    type: 'mousePressed', x: targetX, y: targetY, button: 'left', clickCount: 1,
+  })
+  await humanPause(70, 140)
+  await page.cdp('Input.dispatchMouseEvent', {
+    type: 'mouseReleased', x: targetX, y: targetY, button: 'left', clickCount: 1,
+  })
+  await humanPause(220, 480)
+}
+
+const humanClick = async (page, target) => {
+  const locator = typeof target === 'string' ? page.locator(target).first() : target
+  await locator.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined)
+  await humanPause(250, 550)
+  const box = await locator.boundingBox().catch(() => null)
+  if (box) {
+    await humanClickPoint(page, {
+      x: box.x + box.width * (0.35 + Math.random() * 0.3),
+      y: box.y + box.height * (0.35 + Math.random() * 0.3),
+    })
+    return
+  }
+  await locator.click({ delay: randomInteger(70, 140) })
+  await humanPause(260, 520)
+}
+
+const humanGoto = async (page, url) => {
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanPause(750, 1350)
+  return response
+}
 const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
 
 const codedError = (code, message) => {
@@ -63,7 +113,7 @@ async function denyGeolocationPermission(page) {
 async function openCreatorPage(page, phase) {
   try {
     // The official HTTP entry redirects to HTTPS and avoids a fresh browser tab stalling on direct HTTPS.
-    await page.goto(CREATOR_ENTRY_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    await humanGoto(page, CREATOR_ENTRY_URL)
   } catch (error) {
     throw codedError(
       'CREATOR_NAVIGATION_FAILED',
@@ -332,7 +382,7 @@ async function ensureDraftDrawerOpen(page) {
     return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden'
   })
   if (!visible) {
-    await page.click('.draft-title-box')
+    await humanClick(page, '.draft-title-box')
   }
   await page.waitForFunction(() => {
     const drawer = document.querySelector('.draft-drawer')
@@ -345,7 +395,7 @@ async function ensureDraftDrawerOpen(page) {
 
 async function selectDraftTab(page, tabIndex) {
   await page.waitForFunction(() => document.querySelectorAll('.draft-tabs .tab-item').length >= 4, undefined, { timeout: 5000 })
-  await page.click('.draft-tabs .tab-item:nth-child(' + tabIndex + ')')
+  await humanClick(page, '.draft-tabs .tab-item:nth-child(' + tabIndex + ')')
   await page.waitForFunction((index) => {
     return document.querySelectorAll('.draft-tabs .tab-item')[index - 1]?.classList.contains('active') === true
   }, tabIndex, { timeout: 5000 })
@@ -392,7 +442,7 @@ async function waitForDraftItem(page, target) {
 
 async function openDeleteConfirm(page, target) {
   const itemSelector = '.draft-item[data-draft-id="' + target.draftId + '"][data-draft-type="' + target.tabType + '"][data-draft-kind="' + target.domKind + '"]'
-  await page.click(itemSelector + ' .draft-actions .btn:nth-child(2)')
+  await humanClick(page, itemSelector + ' .draft-actions .btn:nth-child(2)')
   let confirmation = null
   for (let attempt = 0; attempt < 20; attempt += 1) {
     confirmation = await page.evaluate(() => {
@@ -574,12 +624,8 @@ export default async function run({ page, params, log }) {
   }
 
   const confirmation = await openDeleteConfirm(page, target)
-  await page.cdp('Input.dispatchMouseEvent', {
-    type: 'mousePressed', x: confirmation.x, y: confirmation.y, button: 'left', clickCount: 1,
-  })
-  await page.cdp('Input.dispatchMouseEvent', {
-    type: 'mouseReleased', x: confirmation.x, y: confirmation.y, button: 'left', clickCount: 1,
-  })
+  await humanPause(350, 700)
+  await humanClickPoint(page, confirmation)
 
   const removed = await waitForDraftRemoved(page, target)
   if (!removed) {

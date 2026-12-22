@@ -16,6 +16,65 @@ const MEDIA_FORMATS = Object.freeze({
 })
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const randomInteger = (minimum, maximum) => minimum + Math.floor(Math.random() * (maximum - minimum + 1))
+const humanPause = (minimum = 450, maximum = 900) => sleep(randomInteger(minimum, maximum))
+
+const humanClickPoint = async (page, point) => {
+  const targetX = point.x + (Math.random() - 0.5) * 4
+  const targetY = point.y + (Math.random() - 0.5) * 4
+  const startX = Math.max(1, targetX - randomInteger(28, 76))
+  const startY = Math.max(1, targetY - randomInteger(14, 46))
+  const steps = randomInteger(6, 10)
+  for (let step = 1; step <= steps; step += 1) {
+    const progress = step / steps
+    await page.cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: startX + (targetX - startX) * progress,
+      y: startY + (targetY - startY) * progress + Math.sin(progress * Math.PI) * randomInteger(-8, 8),
+    })
+    await humanPause(35, 75)
+  }
+  await humanPause(90, 210)
+  await page.cdp('Input.dispatchMouseEvent', {
+    type: 'mousePressed', x: targetX, y: targetY, button: 'left', clickCount: 1,
+  })
+  await humanPause(70, 140)
+  await page.cdp('Input.dispatchMouseEvent', {
+    type: 'mouseReleased', x: targetX, y: targetY, button: 'left', clickCount: 1,
+  })
+  await humanPause(220, 480)
+}
+
+const humanClick = async (page, target) => {
+  const locator = typeof target === 'string' ? page.locator(target).first() : target
+  await locator.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined)
+  await humanPause(250, 550)
+  const box = await locator.boundingBox().catch(() => null)
+  if (box) {
+    await humanClickPoint(page, {
+      x: box.x + box.width * (0.35 + Math.random() * 0.3),
+      y: box.y + box.height * (0.35 + Math.random() * 0.3),
+    })
+    return
+  }
+  await locator.click({ delay: randomInteger(70, 140) })
+  await humanPause(260, 520)
+}
+
+const humanFill = async (page, selector, value) => {
+  const target = page.locator(selector).first()
+  await humanClick(page, target)
+  await target.fill('')
+  await humanPause(90, 190)
+  await target.fill(value)
+  await humanPause(220, 460)
+}
+
+const humanGoto = async (page, url) => {
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanPause(750, 1350)
+  return response
+}
 
 async function denyGeolocationPermission(page) {
   const { targetInfo } = await page.cdp('Target.getTargetInfo')
@@ -30,7 +89,7 @@ async function denyGeolocationPermission(page) {
 async function openCreatorImageEditor(page, phase) {
   try {
     // The official HTTP entry redirects to HTTPS and avoids a fresh browser tab stalling on direct HTTPS.
-    await page.goto(PUBLISH_IMAGE_ENTRY_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    await humanGoto(page, PUBLISH_IMAGE_ENTRY_URL)
   } catch (error) {
     throw codedError(
       'CREATOR_NAVIGATION_FAILED',
@@ -319,18 +378,14 @@ const waitForTopicSelection = async (page, tag) => {
 
 const insertTags = async (page, tags) => {
   for (const tag of tags) {
-    await page.click('#topicBtn')
-    await page.keyboard.type(tag)
+    await humanClick(page, '#topicBtn')
+    await page.keyboard.type(tag, { delay: randomInteger(55, 115) })
+    await humanPause(180, 360)
     const position = await waitForTopicSelection(page, tag)
     if (!position) {
       throw codedError('INVALID_TAGS', 'Topic "' + tag + '" was not selectable in Xiaohongshu topic suggestions; use an existing exact topic or remove it before retrying.')
     }
-    await page.cdp('Input.dispatchMouseEvent', {
-      type: 'mousePressed', x: position.x, y: position.y, button: 'left', clickCount: 1,
-    })
-    await page.cdp('Input.dispatchMouseEvent', {
-      type: 'mouseReleased', x: position.x, y: position.y, button: 'left', clickCount: 1,
-    })
+    await humanClickPoint(page, position)
     try {
       await page.waitForFunction((expected) => {
           return Array.from(document.querySelectorAll('.tiptap-container .ProseMirror .tiptap-topic')).some((el) => {
@@ -349,9 +404,12 @@ const insertTags = async (page, tags) => {
 
 const moveEditorCaretToEnd = async (page) => {
   await page.focus('.tiptap-container .ProseMirror')
+  await humanPause(120, 260)
   const selectAll = await page.evaluate(() => /Mac|iPhone|iPad/i.test(navigator.platform) ? 'Meta+A' : 'Control+A')
   await page.keyboard.press(selectAll)
+  await humanPause(90, 190)
   await page.keyboard.press('ArrowRight')
+  await humanPause(160, 320)
 }
 
 const normalizeEditableText = (value) => String(value || '')
@@ -515,11 +573,13 @@ export default async function run({ page, params, log }) {
   const baseline = await readImageDrafts(page)
   const baselineTimes = new Map(baseline.records.map((record) => [record.draftId, record.timeStamp]))
 
+  await humanPause(300, 600)
   await page.setInputFiles('input.upload-input', normalized.media)
   await waitForEditor(page)
-  await page.fill('input[placeholder="填写标题会有更多赞哦"]', normalized.title)
-  await page.focus('.tiptap-container .ProseMirror')
+  await humanFill(page, 'input[placeholder="填写标题会有更多赞哦"]', normalized.title)
+  await humanClick(page, '.tiptap-container .ProseMirror')
   await page.keyboard.paste(normalized.content)
+  await humanPause(240, 520)
   await moveEditorCaretToEnd(page)
   if (normalized.tags.length > 0) await insertTags(page, normalized.tags)
 
@@ -532,7 +592,9 @@ export default async function run({ page, params, log }) {
     )
   }
 
+  await humanPause(650, 1200)
   const dispatched = await dispatchDraftSave(page)
+  await humanPause(280, 600)
   if (!dispatched.dispatched) {
     throw codedError('DRAFT_SAVE_FAILED', 'The creator-center draft control was not available (' + dispatched.reason + '); verify upload completion and retry save-note-draft only after approval.')
   }

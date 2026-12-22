@@ -74,6 +74,12 @@ test('the real store contains exactly fourteen unique v1 read and write workflow
     assert.match(source, /export default async function run\(/)
     assert.doesNotMatch(source, /^import\s/m, `${name} must be one complete ES module`)
     assert.doesNotMatch(source, /\bego(?:-browser|\s+lite)?\b/i, `${name} must not reference the retired ego runtime`)
+    assert.match(source, /randomInteger/, `${name} must use jittered interaction timing`)
+    assert.match(source, /humanPause/, `${name} must pause between browser actions`)
+    assert.match(source, /humanGoto/, `${name} must use paced navigation`)
+    assert.doesNotMatch(source, /window\.scrollTo\(/, `${name} must scroll incrementally instead of jumping`)
+    assert.doesNotMatch(source, /page\.click\(/, `${name} must use paced click interaction`)
+    assert.doesNotMatch(source, /page\.fill\(/, `${name} must use paced text entry`)
     manifests[name] = manifest
     sources[name] = source
   }

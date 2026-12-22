@@ -4,6 +4,65 @@ const MAX_TAGS = 10
 const MAX_TAG_CHARS = 30
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const randomInteger = (minimum, maximum) => minimum + Math.floor(Math.random() * (maximum - minimum + 1))
+const humanPause = (minimum = 450, maximum = 900) => sleep(randomInteger(minimum, maximum))
+
+const humanClickPoint = async (page, point) => {
+  const targetX = point.x + (Math.random() - 0.5) * 4
+  const targetY = point.y + (Math.random() - 0.5) * 4
+  const startX = Math.max(1, targetX - randomInteger(28, 76))
+  const startY = Math.max(1, targetY - randomInteger(14, 46))
+  const steps = randomInteger(6, 10)
+  for (let step = 1; step <= steps; step += 1) {
+    const progress = step / steps
+    await page.cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: startX + (targetX - startX) * progress,
+      y: startY + (targetY - startY) * progress + Math.sin(progress * Math.PI) * randomInteger(-8, 8),
+    })
+    await humanPause(35, 75)
+  }
+  await humanPause(90, 210)
+  await page.cdp('Input.dispatchMouseEvent', {
+    type: 'mousePressed', x: targetX, y: targetY, button: 'left', clickCount: 1,
+  })
+  await humanPause(70, 140)
+  await page.cdp('Input.dispatchMouseEvent', {
+    type: 'mouseReleased', x: targetX, y: targetY, button: 'left', clickCount: 1,
+  })
+  await humanPause(220, 480)
+}
+
+const humanClick = async (page, target) => {
+  const locator = typeof target === 'string' ? page.locator(target).first() : target
+  await locator.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined)
+  await humanPause(250, 550)
+  const box = await locator.boundingBox().catch(() => null)
+  if (box) {
+    await humanClickPoint(page, {
+      x: box.x + box.width * (0.35 + Math.random() * 0.3),
+      y: box.y + box.height * (0.35 + Math.random() * 0.3),
+    })
+    return
+  }
+  await locator.click({ delay: randomInteger(70, 140) })
+  await humanPause(260, 520)
+}
+
+const humanFill = async (page, selector, value) => {
+  const target = page.locator(selector).first()
+  await humanClick(page, target)
+  await target.fill('')
+  await humanPause(90, 190)
+  await target.fill(value)
+  await humanPause(220, 460)
+}
+
+const humanGoto = async (page, url) => {
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanPause(750, 1350)
+  return response
+}
 
 const updateNoteUrl = (noteId) => 'https://creator.xiaohongshu.com/publish/update?source=official&id='
   + encodeURIComponent(noteId) + '&noteType=normal'
@@ -176,18 +235,14 @@ const waitForTopicSelection = async (page, tag) => {
 
 const insertTags = async (page, tags) => {
   for (const tag of tags) {
-    await page.click('#topicBtn')
-    await page.keyboard.type(tag)
+    await humanClick(page, '#topicBtn')
+    await page.keyboard.type(tag, { delay: randomInteger(55, 115) })
+    await humanPause(180, 360)
     const position = await waitForTopicSelection(page, tag)
     if (!position) {
       throw codedError('INVALID_TAGS', 'Topic "' + tag + '" was not selectable in Xiaohongshu topic suggestions; use an existing exact topic or remove it before retrying edit-note.')
     }
-    await page.cdp('Input.dispatchMouseEvent', {
-      type: 'mousePressed', x: position.x, y: position.y, button: 'left', clickCount: 1,
-    })
-    await page.cdp('Input.dispatchMouseEvent', {
-      type: 'mouseReleased', x: position.x, y: position.y, button: 'left', clickCount: 1,
-    })
+    await humanClickPoint(page, position)
     try {
       await page.waitForFunction((expected) => {
         return Array.from(document.querySelectorAll('.tiptap-container .ProseMirror .tiptap-topic')).some((el) => {
@@ -206,9 +261,12 @@ const insertTags = async (page, tags) => {
 
 const moveEditorCaretToEnd = async (page) => {
   await page.focus('.tiptap-container .ProseMirror')
+  await humanPause(120, 260)
   const selectAll = await page.evaluate(() => /Mac|iPhone|iPad/i.test(navigator.platform) ? 'Meta+A' : 'Control+A')
   await page.keyboard.press(selectAll)
+  await humanPause(90, 190)
   await page.keyboard.press('ArrowRight')
+  await humanPause(160, 320)
 }
 
 const readEditorState = (page) => page.evaluate(() => {
@@ -298,7 +356,8 @@ const dispatchUpdate = async (page) => page.evaluate(() => {
   return { dispatched: true }
 })
 
-const clickUpdateConfirmation = async (page) => page.evaluate(() => {
+const clickUpdateConfirmation = async (page) => {
+  const confirmation = await page.evaluate(() => {
   const visible = (el) => {
     const rect = el.getBoundingClientRect()
     const style = getComputedStyle(el)
@@ -311,9 +370,19 @@ const clickUpdateConfirmation = async (page) => page.evaluate(() => {
     return visible(el) && /^(确认|确定|确认修改|确定修改|继续发布|确认发布)$/.test(String(el.innerText || '').trim())
   })
   if (!button) return { clicked: false, reason: 'no_confirm_button' }
-  button.click()
-  return { clicked: true, text: String(button.innerText || '').trim() }
-})
+    const rect = button.getBoundingClientRect()
+    return {
+      clicked: true,
+      text: String(button.innerText || '').trim(),
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    }
+  })
+  if (!confirmation.clicked) return confirmation
+  await humanPause(300, 650)
+  await humanClickPoint(page, confirmation)
+  return { clicked: true, text: confirmation.text }
+}
 
 const waitForUpdateSignal = async (page) => {
   let confirmationHandled = false
@@ -357,7 +426,7 @@ export default async function run({ page, params, log }) {
   const normalized = normalizeEditNoteParams(params)
   const url = updateNoteUrl(normalized.noteId)
 
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanGoto(page, url)
   await assertCreatorAccess(page, 'initial preflight')
   const ready = await waitForEditReady(page, normalized.noteId)
   const current = await readEditorState(page)
@@ -402,8 +471,8 @@ export default async function run({ page, params, log }) {
     }
   }
 
-  await page.fill('input[placeholder="填写标题会有更多赞哦"]', normalized.title)
-  await page.fill('.tiptap-container .ProseMirror', normalized.content)
+  await humanFill(page, 'input[placeholder="填写标题会有更多赞哦"]', normalized.title)
+  await humanFill(page, '.tiptap-container .ProseMirror', normalized.content)
   const remainingTopics = await page.evaluate(() => document.querySelectorAll('.tiptap-container .ProseMirror .tiptap-topic').length)
   if (remainingTopics > 0) {
     throw codedError('PAGE_CHANGED', 'The existing note topics were not cleared before replacement; repair edit-note@1 before retrying.')
@@ -420,13 +489,15 @@ export default async function run({ page, params, log }) {
     )
   }
 
+  await humanPause(650, 1200)
   const dispatched = await dispatchUpdate(page)
+  await humanPause(280, 600)
   if (!dispatched.dispatched) {
     throw codedError('NOTE_UPDATE_FAILED', 'The creator-center update control was not available (' + dispatched.reason + '); inspect the note before requesting fresh approval to retry edit-note.')
   }
 
   const signal = await waitForUpdateSignal(page)
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanGoto(page, url)
   await assertCreatorAccess(page, 'post-update verification')
   const verified = await waitForEditReady(page, normalized.noteId)
   const persistedForm = await verifyEditForm(page, normalized)

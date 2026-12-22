@@ -1,5 +1,50 @@
 const CREATOR_PUBLISH_URL = 'https://creator.xiaohongshu.com/publish/publish?source=official&from=tab_switch&target=image'
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const randomInteger = (minimum, maximum) => minimum + Math.floor(Math.random() * (maximum - minimum + 1))
+const humanPause = (minimum = 450, maximum = 900) => sleep(randomInteger(minimum, maximum))
+
+const humanClick = async (page, target) => {
+  const locator = typeof target === 'string' ? page.locator(target).first() : target
+  await locator.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined)
+  await humanPause(250, 550)
+  const box = await locator.boundingBox().catch(() => null)
+  if (box) {
+    const point = {
+      x: box.x + box.width * (0.35 + Math.random() * 0.3),
+      y: box.y + box.height * (0.35 + Math.random() * 0.3),
+    }
+    const startX = Math.max(1, point.x - randomInteger(28, 76))
+    const startY = Math.max(1, point.y - randomInteger(14, 46))
+    const steps = randomInteger(6, 10)
+    for (let step = 1; step <= steps; step += 1) {
+      const progress = step / steps
+      await page.cdp('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: startX + (point.x - startX) * progress,
+        y: startY + (point.y - startY) * progress + Math.sin(progress * Math.PI) * randomInteger(-8, 8),
+      })
+      await humanPause(35, 75)
+    }
+    await humanPause(90, 210)
+    await page.cdp('Input.dispatchMouseEvent', {
+      type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1,
+    })
+    await humanPause(70, 140)
+    await page.cdp('Input.dispatchMouseEvent', {
+      type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1,
+    })
+    await humanPause(220, 480)
+    return
+  }
+  await locator.click({ delay: randomInteger(70, 140) })
+  await humanPause(260, 520)
+}
+
+const humanGoto = async (page, url) => {
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanPause(750, 1350)
+  return response
+}
 const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
 
 const codedError = (code, message) => {
@@ -89,7 +134,7 @@ const pngDimensions = (buffer) => {
 export default async function run({ task, page, params, log }) {
   normalizeAuthorizeSessionParams(params)
   try {
-    await page.goto(CREATOR_PUBLISH_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    await humanGoto(page, CREATOR_PUBLISH_URL)
   } catch (error) {
     throw codedError('UNAVAILABLE', 'Could not open the Xiaohongshu creator login page; check Playwright CLI Chrome connectivity and retry authorize-session.')
   }
@@ -102,6 +147,7 @@ export default async function run({ task, page, params, log }) {
       || /无权限|暂无权限|没有权限|请先开通创作者|申请成为创作者/.test(text)
       || /\/(?:login|signin|passport)(?:\/|$)/i.test(location.pathname)
   }, undefined, { timeout: 60000 }).catch(() => undefined)
+  await humanPause(650, 1100)
 
   let surface = await inspectAuthorizationPage(page)
   if (surface.verificationText) {
@@ -128,13 +174,10 @@ export default async function run({ task, page, params, log }) {
 
   let qr = await inspectQrSurface(page)
   if (qr.qrIndex === null && qr.switchIndex !== null) {
-    await sleep(500)
-    await page.evaluate((index) => {
-      const target = Array.from(document.querySelectorAll('img, canvas'))[index]
-      if (target && typeof target.click === 'function') target.click()
-    }, qr.switchIndex)
+    await humanPause(450, 850)
+    await humanClick(page, page.locator('img, canvas').nth(qr.switchIndex))
     for (let attempt = 0; attempt < 60 && qr.qrIndex === null; attempt += 1) {
-      await sleep(250)
+      await humanPause(300, 550)
       qr = await inspectQrSurface(page)
     }
   }

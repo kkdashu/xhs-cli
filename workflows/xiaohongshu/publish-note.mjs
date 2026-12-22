@@ -14,6 +14,65 @@ const MEDIA_FORMATS = Object.freeze({
 })
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const randomInteger = (minimum, maximum) => minimum + Math.floor(Math.random() * (maximum - minimum + 1))
+const humanPause = (minimum = 450, maximum = 900) => sleep(randomInteger(minimum, maximum))
+
+const humanClickPoint = async (page, point) => {
+  const targetX = point.x + (Math.random() - 0.5) * 4
+  const targetY = point.y + (Math.random() - 0.5) * 4
+  const startX = Math.max(1, targetX - randomInteger(28, 76))
+  const startY = Math.max(1, targetY - randomInteger(14, 46))
+  const steps = randomInteger(6, 10)
+  for (let step = 1; step <= steps; step += 1) {
+    const progress = step / steps
+    await page.cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: startX + (targetX - startX) * progress,
+      y: startY + (targetY - startY) * progress + Math.sin(progress * Math.PI) * randomInteger(-8, 8),
+    })
+    await humanPause(35, 75)
+  }
+  await humanPause(90, 210)
+  await page.cdp('Input.dispatchMouseEvent', {
+    type: 'mousePressed', x: targetX, y: targetY, button: 'left', clickCount: 1,
+  })
+  await humanPause(70, 140)
+  await page.cdp('Input.dispatchMouseEvent', {
+    type: 'mouseReleased', x: targetX, y: targetY, button: 'left', clickCount: 1,
+  })
+  await humanPause(220, 480)
+}
+
+const humanClick = async (page, target) => {
+  const locator = typeof target === 'string' ? page.locator(target).first() : target
+  await locator.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined)
+  await humanPause(250, 550)
+  const box = await locator.boundingBox().catch(() => null)
+  if (box) {
+    await humanClickPoint(page, {
+      x: box.x + box.width * (0.35 + Math.random() * 0.3),
+      y: box.y + box.height * (0.35 + Math.random() * 0.3),
+    })
+    return
+  }
+  await locator.click({ delay: randomInteger(70, 140) })
+  await humanPause(260, 520)
+}
+
+const humanFill = async (page, selector, value) => {
+  const target = page.locator(selector).first()
+  await humanClick(page, target)
+  await target.fill('')
+  await humanPause(90, 190)
+  await target.fill(value)
+  await humanPause(220, 460)
+}
+
+const humanGoto = async (page, url) => {
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanPause(750, 1350)
+  return response
+}
 
 const isAbsolutePath = (value) => value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)
 const extensionOf = (value) => {
@@ -275,18 +334,14 @@ const waitForTopicSelection = async (page, tag) => {
 
 const insertTags = async (page, tags) => {
   for (const tag of tags) {
-    await page.click('#topicBtn')
-    await page.keyboard.type(tag)
+    await humanClick(page, '#topicBtn')
+    await page.keyboard.type(tag, { delay: randomInteger(55, 115) })
+    await humanPause(180, 360)
     const position = await waitForTopicSelection(page, tag)
     if (!position) {
       throw codedError('INVALID_TAGS', 'Topic "' + tag + '" was not selectable in Xiaohongshu topic suggestions; use an existing exact topic or remove it before retrying publish-note.')
     }
-    await page.cdp('Input.dispatchMouseEvent', {
-      type: 'mousePressed', x: position.x, y: position.y, button: 'left', clickCount: 1,
-    })
-    await page.cdp('Input.dispatchMouseEvent', {
-      type: 'mouseReleased', x: position.x, y: position.y, button: 'left', clickCount: 1,
-    })
+    await humanClickPoint(page, position)
     try {
       await page.waitForFunction((expected) => {
         return Array.from(document.querySelectorAll('.tiptap-container .ProseMirror .tiptap-topic')).some((el) => {
@@ -305,9 +360,12 @@ const insertTags = async (page, tags) => {
 
 const moveEditorCaretToEnd = async (page) => {
   await page.focus('.tiptap-container .ProseMirror')
+  await humanPause(120, 260)
   const selectAll = await page.evaluate(() => /Mac|iPhone|iPad/i.test(navigator.platform) ? 'Meta+A' : 'Control+A')
   await page.keyboard.press(selectAll)
+  await humanPause(90, 190)
   await page.keyboard.press('ArrowRight')
+  await humanPause(160, 320)
 }
 
 const verifyFilledForm = async (page, normalized) => page.evaluate(({ title, content, tags }) => {
@@ -451,7 +509,7 @@ export default async function run({ page, params, log }) {
   const normalized = normalizeNoteWriteParams(params)
   const files = await validateLocalMedia(normalized.media)
   if (normalized.dryRun) {
-    await page.goto(PUBLISH_IMAGE_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    await humanGoto(page, PUBLISH_IMAGE_URL)
     const surface = await assertPublishSurfaceReady(page, 'dry-run preflight')
     log('dry run validated creator image-note publish surface and local media=' + files.length)
     return {
@@ -485,16 +543,17 @@ export default async function run({ page, params, log }) {
     }
   }
 
-  await page.goto(NOTE_MANAGER_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanGoto(page, NOTE_MANAGER_URL)
   const baselineNotes = await waitForManagerNotes(page)
   const baselineIds = new Set(baselineNotes.map((note) => note.noteId).filter(Boolean))
 
-  await page.goto(PUBLISH_IMAGE_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanGoto(page, PUBLISH_IMAGE_URL)
   await assertPublishSurfaceReady(page, 'pre-upload check')
+  await humanPause(300, 600)
   await page.setInputFiles('input.upload-input', normalized.media)
   await waitForEditor(page)
-  await page.fill('input[placeholder="填写标题会有更多赞哦"]', normalized.title)
-  await page.fill('.tiptap-container .ProseMirror', normalized.content)
+  await humanFill(page, 'input[placeholder="填写标题会有更多赞哦"]', normalized.title)
+  await humanFill(page, '.tiptap-container .ProseMirror', normalized.content)
   await moveEditorCaretToEnd(page)
   if (normalized.tags.length > 0) await insertTags(page, normalized.tags)
 
@@ -507,13 +566,15 @@ export default async function run({ page, params, log }) {
     )
   }
 
+  await humanPause(650, 1200)
   const dispatched = await dispatchPublish(page)
+  await humanPause(280, 600)
   if (!dispatched.dispatched) {
     throw codedError('PUBLISH_FAILED', 'The creator-center publish control was not available (' + dispatched.reason + '); verify upload completion and retry publish-note only after fresh owner approval.')
   }
 
   const signal = await waitForPublishSignal(page)
-  await page.goto(NOTE_MANAGER_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanGoto(page, NOTE_MANAGER_URL)
   const afterNotes = await waitForManagerNotes(page)
   const published = afterNotes.find((note) => note.noteId
     && !baselineIds.has(note.noteId)

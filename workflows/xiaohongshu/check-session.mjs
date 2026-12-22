@@ -1,6 +1,13 @@
 const EXPLORE_URL = 'https://www.xiaohongshu.com/explore';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const randomInteger = (minimum, maximum) => minimum + Math.floor(Math.random() * (maximum - minimum + 1));
+const humanPause = (minimum = 450, maximum = 900) => sleep(randomInteger(minimum, maximum));
+const humanGoto = async (page, url) => {
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await humanPause(750, 1350);
+  return response;
+};
 
 const codedError = (code, message) => {
   const error = new Error(message);
@@ -27,7 +34,7 @@ export default async function run({ page, params, log }) {
 
   let navigationFailed = false;
   try {
-    await page.goto(EXPLORE_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await humanGoto(page, EXPLORE_URL);
   } catch (error) {
     navigationFailed = true;
     log('navigation attempt failed: ' + String(error?.message || error).slice(0, 240));
@@ -62,8 +69,9 @@ export default async function run({ page, params, log }) {
         return !!state && (typeof unwrap(user?.loggedIn) === 'boolean' || hasProfileLink || hasLoginUi || hasVerification);
       }, undefined, { timeout: 15000 });
     } catch {
-      await sleep(1000);
+      await humanPause(850, 1350);
     }
+    await humanPause(450, 850);
   }
 
   let snapshot = null;

@@ -54,6 +54,12 @@ const humanWheelPage = async (page) => {
   }
 }
 
+const humanGoto = async (page, url) => {
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanPause(750, 1350)
+  return response
+}
+
 const codedError = (code, message, details = {}) => {
   const error = new Error(message)
   error.name = 'XiaohongshuWorkflowError'
@@ -375,11 +381,10 @@ const toCommentNode = (raw, ownerName) => ({
 export default async function run({ page, params, log }) {
   const normalized = normalizeCommentInboxParams(params)
   try {
-    await page.goto(NOTE_MANAGER_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    await humanGoto(page, NOTE_MANAGER_URL)
   } catch (error) {
     throw codedError('UNAVAILABLE', 'Could not load the Xiaohongshu creator note manager: ' + String(error?.message || error).slice(0, 240))
   }
-  await humanPause(850, 1450)
   await waitForNoteManager(page)
   let ownerName = await readCurrentAccountName(page)
   const noteManager = await loadNoteCards(page, normalized.limit.notes)
@@ -431,11 +436,10 @@ export default async function run({ page, params, log }) {
     }
 
     try {
-      await page.goto(commentManagerUrl(card.id), { waitUntil: 'domcontentloaded', timeout: 60000 })
+      await humanGoto(page, commentManagerUrl(card.id))
     } catch (error) {
       throw codedError('UNAVAILABLE', 'Could not load comment manager for note "' + card.id + '": ' + String(error?.message || error).slice(0, 240))
     }
-    await humanPause(800, 1400)
     await waitForCommentManager(page, card.id)
     if (!ownerName) ownerName = await readCurrentAccountName(page)
     await loadAndExpandComments(page)

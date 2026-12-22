@@ -11,6 +11,13 @@ const DRAFT_LOCATIONS = Object.freeze([
 ])
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const randomInteger = (minimum, maximum) => minimum + Math.floor(Math.random() * (maximum - minimum + 1))
+const humanPause = (minimum = 450, maximum = 900) => sleep(randomInteger(minimum, maximum))
+const humanGoto = async (page, url) => {
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanPause(750, 1350)
+  return response
+}
 const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
 
 const codedError = (code, message) => {
@@ -66,7 +73,7 @@ export function normalizeListDraftParams(params) {
 async function openDraftStorageOrigin(page) {
   try {
     // A static same-origin resource exposes localStorage and IndexedDB without booting the draft editor or triggering autosave.
-    await page.goto(DRAFT_STORAGE_ORIGIN_URL, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    await humanGoto(page, DRAFT_STORAGE_ORIGIN_URL)
   } catch (error) {
     throw codedError(
       'CREATOR_NAVIGATION_FAILED',
@@ -105,7 +112,7 @@ async function waitForAccountId(page) {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     const accountId = await readCurrentAccountId(page)
     if (accountId) return accountId
-    await sleep(250)
+    await humanPause(300, 550)
   }
   throw codedError('AUTH_REQUIRED', 'No current Xiaohongshu account was found in the creator center; run authorize-session, scan its QR image, and retry list-note-drafts.')
 }

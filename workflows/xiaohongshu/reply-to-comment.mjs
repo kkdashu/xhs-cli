@@ -4,6 +4,88 @@ const TOP_COMMENT_SELECTOR = '.comments-container .parent-comment > .comment-ite
 const MAX_REPLY_TEXT_CHARS = 1000
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const randomInteger = (minimum, maximum) => minimum + Math.floor(Math.random() * (maximum - minimum + 1))
+const humanPause = (minimum = 450, maximum = 900) => sleep(randomInteger(minimum, maximum))
+
+const humanClickPoint = async (page, point) => {
+  const targetX = point.x + (Math.random() - 0.5) * 4
+  const targetY = point.y + (Math.random() - 0.5) * 4
+  const startX = Math.max(1, targetX - randomInteger(28, 76))
+  const startY = Math.max(1, targetY - randomInteger(14, 46))
+  const steps = randomInteger(6, 10)
+  for (let step = 1; step <= steps; step += 1) {
+    const progress = step / steps
+    await page.cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: startX + (targetX - startX) * progress,
+      y: startY + (targetY - startY) * progress + Math.sin(progress * Math.PI) * randomInteger(-8, 8),
+    })
+    await humanPause(35, 75)
+  }
+  await humanPause(90, 210)
+  await page.cdp('Input.dispatchMouseEvent', {
+    type: 'mousePressed', x: targetX, y: targetY, button: 'left', clickCount: 1,
+  })
+  await humanPause(70, 140)
+  await page.cdp('Input.dispatchMouseEvent', {
+    type: 'mouseReleased', x: targetX, y: targetY, button: 'left', clickCount: 1,
+  })
+  await humanPause(220, 480)
+}
+
+const humanFill = async (page, selector, value) => {
+  const target = page.locator(selector).first()
+  await target.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined)
+  await humanPause(250, 550)
+  const box = await target.boundingBox().catch(() => null)
+  if (box) {
+    await humanClickPoint(page, {
+      x: box.x + box.width * (0.35 + Math.random() * 0.3),
+      y: box.y + box.height * (0.35 + Math.random() * 0.3),
+    })
+  } else {
+    await target.click({ delay: randomInteger(70, 140) })
+    await humanPause(260, 520)
+  }
+  await target.fill('')
+  await humanPause(90, 190)
+  await target.fill(value)
+  await humanPause(220, 460)
+}
+
+const humanWheelPage = async (page) => {
+  const state = await page.evaluate(() => {
+    const candidates = Array.from(document.querySelectorAll('*')).flatMap((element) => {
+      const style = getComputedStyle(element)
+      const rect = element.getBoundingClientRect()
+      const remaining = element.scrollHeight - element.clientHeight - element.scrollTop
+      if (!/auto|scroll/.test(style.overflowY) || rect.width <= 0 || rect.height <= 0 || remaining <= 60) return []
+      return [{ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, remaining }]
+    }).sort((left, right) => right.remaining - left.remaining)
+    if (candidates.length > 0) return candidates[0]
+    return {
+      x: Math.max(1, window.innerWidth / 2),
+      y: Math.max(1, window.innerHeight / 2),
+      remaining: Math.max(0, Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0) - window.innerHeight - window.scrollY),
+    }
+  })
+  let remaining = state.remaining
+  if (remaining <= 40) return
+  await page.mouse.move(state.x, state.y, { steps: randomInteger(5, 9) })
+  await humanPause(140, 280)
+  for (let step = 0; step < 4 && remaining > 20; step += 1) {
+    const distance = Math.min(remaining, randomInteger(320, 560))
+    await page.mouse.wheel(0, distance)
+    remaining -= distance
+    await humanPause(220, 480)
+  }
+}
+
+const humanGoto = async (page, url) => {
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanPause(750, 1350)
+  return response
+}
 
 const codedError = (code, message, details = {}) => {
   const error = new Error(message)
@@ -123,18 +205,9 @@ const locateCard = (page, postId) => page.evaluate(({ selector, requestedId }) =
   return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
 }, { selector: SEARCH_CARD_SELECTOR, requestedId: postId })
 
-const clickPoint = async (page, point) => {
-  await page.cdp('Input.dispatchMouseEvent', {
-    type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1,
-  })
-  await page.cdp('Input.dispatchMouseEvent', {
-    type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1,
-  })
-}
-
 const openExactPost = async (page, postId, keyword) => {
   const searchUrl = SEARCH_BASE_URL + encodeURIComponent(keyword)
-  await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  await humanGoto(page, searchUrl)
   try {
     await page.waitForFunction((selector) => {
       return !!document.querySelector(selector) || /\/404(?:\/|$)/.test(location.pathname)
@@ -146,8 +219,8 @@ const openExactPost = async (page, postId, keyword) => {
 
   let card = await findExactCard(page, postId)
   for (let attempt = 0; !card && attempt < 12; attempt += 1) {
-    await page.evaluate(() => window.scrollTo(0, Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)))
-    await sleep(800)
+    await humanWheelPage(page)
+    await humanPause(650, 1100)
     await throwIfBlocked(page, 'search result scrolling')
     card = await findExactCard(page, postId)
   }
@@ -159,7 +232,7 @@ const openExactPost = async (page, postId, keyword) => {
   if (!point) {
     throw codedError('COMMENT_NOT_FOUND', 'The exact post "' + postId + '" could not be selected from search results; rerun get-post-detail --version 1 and retry reply-to-comment with its exact ids.')
   }
-  await clickPoint(page, point)
+  await humanClickPoint(page, point)
 
   let opened = null
   for (let attempt = 0; attempt < 40; attempt += 1) {
@@ -244,8 +317,8 @@ const expandVisibleReplies = async (page) => {
       .filter(Boolean)
   })
   for (const point of positions) {
-    await clickPoint(page, point)
-    await sleep(250)
+    await humanClickPoint(page, point)
+    await humanPause(280, 520)
   }
   return positions.length
 }
@@ -264,13 +337,8 @@ const findTargetWithReadOnlyNavigation = async (page, params) => {
       if (target) return target
       continue
     }
-    await page.evaluate(() => {
-      for (const el of document.querySelectorAll('.comments-el, .comments-container .list-container, .comments-container')) {
-        if (el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight
-      }
-      window.scrollTo(0, Math.max(document.body.scrollHeight, document.documentElement.scrollHeight))
-    })
-    await sleep(800)
+    await humanWheelPage(page)
+    await humanPause(650, 1100)
     await throwIfBlocked(page, 'comment lookup')
   }
   throw codedError('COMMENT_NOT_FOUND', 'Comment or reply id "' + params.commentId + '" was not found under exact post "' + params.postId + '"; rerun get-post-detail --version 1 with the same postId and searchKeyword to refresh the exact comment id before retrying reply-to-comment.')
@@ -293,7 +361,7 @@ const openReplyEditor = async (page, target) => {
   if (!point) {
     throw codedError('PAGE_CHANGED', 'The exact reply entry point for "' + target.id + '" was unavailable; repair reply-to-comment@1 before retrying.')
   }
-  await clickPoint(page, point)
+  await humanClickPoint(page, point)
   try {
     await page.waitForFunction(() => {
       const bar = document.querySelector('.engage-bar.active')
@@ -417,7 +485,7 @@ export default async function run({ page, params, log }) {
   }
 
   await openReplyEditor(page, target)
-  await page.fill('.engage-bar.active #content-textarea', normalized.replyText)
+  await humanFill(page, '.engage-bar.active #content-textarea', normalized.replyText)
   const typed = await page.evaluate((expected) => {
     const editor = document.querySelector('.engage-bar.active #content-textarea')
     const submit = document.querySelector('.engage-bar.active button.submit')
@@ -444,7 +512,8 @@ export default async function run({ page, params, log }) {
   if (!submitPoint) {
     throw codedError('PAGE_CHANGED', 'The reply submit control was unavailable before submission; no reply was submitted.')
   }
-  await clickPoint(page, submitPoint)
+  await humanPause(350, 750)
+  await humanClickPoint(page, submitPoint)
 
   let added = null
   let toastSuccess = null
