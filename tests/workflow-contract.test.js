@@ -8,6 +8,7 @@ import { resolveRuntimeConfig } from '../src/config.js'
 const expectedWorkflowRisks = {
   'authorize-session': 'read',
   'check-session': 'read',
+  'get-account-info': 'read',
   'get-account-profile': 'read',
   'get-post-detail': 'read',
   'list-note-drafts': 'read',
@@ -34,7 +35,7 @@ function workflowVersionPaths(name) {
   }
 }
 
-test('the real store contains exactly eleven unique v1 read and write workflows', async t => {
+test('the real store contains exactly twelve unique v1 read and write workflows', async t => {
   let workflowEntries
   try {
     workflowEntries = await readdir(workflowsDirectory, { withFileTypes: true })
@@ -77,6 +78,7 @@ test('the real store contains exactly eleven unique v1 read and write workflows'
 
   assert.match(manifests['check-session'].description, /session|login|verification|readiness/i)
   assert.match(manifests['authorize-session'].description, /authorization|QR|Playwright CLI/i)
+  assert.match(manifests['get-account-info'].description, /identity|account|nickname|bio/i)
   assert.match(manifests['get-post-detail'].description, /one|post|detail|reopen/i)
   assert.match(manifests['get-account-profile'].description, /profile|recent notes|account/i)
   assert.match(manifests['list-note-drafts'].description, /list|draft|media|limit/i)
@@ -90,6 +92,7 @@ test('the real store contains exactly eleven unique v1 read and write workflows'
   for (const [name, schemaFile] of Object.entries({
     'authorize-session': 'authorize-session.params.schema.json',
     'check-session': 'check-session.params.schema.json',
+    'get-account-info': 'get-account-info.params.schema.json',
     'get-account-profile': 'get-account-profile.params.schema.json',
     'get-post-detail': 'get-post-detail.params.schema.json',
     'list-note-drafts': 'list-note-drafts.params.schema.json',
@@ -346,6 +349,48 @@ test('new workflow modules validate and normalize parameters deterministically',
   assert.match(accountSource, /ACCOUNT_NOT_FOUND/)
   assert.match(accountSource, /CAPTCHA_REQUIRED/)
   assert.match(accountSource, /PAGE_CHANGED/)
+})
+
+test('logged-in account info workflow is self-only, secret-free, and normalizes identity fields', async t => {
+  const paths = workflowVersionPaths('get-account-info')
+  let source
+  try {
+    source = await readFile(paths.workflowPath, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      t.skip('real Harness workflow store is unavailable')
+      return
+    }
+    throw error
+  }
+
+  const workflow = await import(`${pathToFileURL(paths.workflowPath).href}?account-info=${Date.now()}`)
+  assert.equal(typeof workflow.default, 'function')
+  assert.deepEqual(workflow.normalizeAccountInfoParams(undefined), {})
+  assert.deepEqual(workflow.normalizeAccountInfoParams({}), {})
+  assert.throws(
+    () => workflow.normalizeAccountInfoParams({ profileUrl: 'https://www.xiaohongshu.com/user/profile/123' }),
+    error => error?.code === 'INVALID_PARAMS',
+  )
+  assert.equal(workflow.normalizeBio('还没有简介'), null)
+  assert.equal(workflow.normalizeBio('  个人简介  '), '个人简介')
+  assert.deepEqual(workflow.normalizeGender(0), { code: 0, label: 'male' })
+  assert.deepEqual(workflow.normalizeGender(1), { code: 1, label: 'female' })
+  assert.deepEqual(workflow.normalizeGender(2), { code: 2, label: 'unknown' })
+  assert.deepEqual(workflow.normalizeGender(null), { code: null, label: 'unknown' })
+
+  assert.match(source, /AUTH_REQUIRED/)
+  assert.match(source, /CAPTCHA_REQUIRED/)
+  assert.match(source, /ACCOUNT_NOT_FOUND/)
+  assert.match(source, /PAGE_CHANGED/)
+  assert.match(source, /logged_in_self/)
+  assert.match(source, /avatarUrl/)
+  assert.match(source, /thumbnailUrl/)
+  assert.match(source, /ipLocation/)
+  assert.match(source, /bioDisplay/)
+  assert.match(source, /secretFieldsOmitted/)
+  assert.doesNotMatch(source, /xsec_token/)
+  assert.doesNotMatch(source, /document\.cookie/)
 })
 
 test('write workflow modules are standalone, gated, and exact about their effects', async t => {

@@ -2,7 +2,7 @@
 
 `xhscli` is an agent-first workflow manager and CLI for versioned Xiaohongshu browser automations owned by DeepSeek Harness. The CLI has one operating mode: every command except `help`, `--help`, and `--version` emits exactly one canonical JSON document on stdout, for both success and failure.
 
-The real Harness store contains eleven distinct Xiaohongshu workflows, each at version 1: six read-only workflows and five explicitly approved write workflows. Run `xhscli list` to discover the live inventory instead of assuming a name or version exists:
+The real Harness store contains twelve distinct Xiaohongshu workflows, each at version 1: seven read-only workflows and five explicitly approved write workflows. Run `xhscli list` to discover the live inventory instead of assuming a name or version exists:
 
 | Workflow | Use it for | Boundary |
 |---|---|---|
@@ -10,6 +10,7 @@ The real Harness store contains eleven distinct Xiaohongshu workflows, each at v
 | `check-session` | Check Xiaohongshu session readiness, login or verification state, and an optional expected profile id. | Readiness only; does not perform login, verification, or account switching. |
 | `search-keyword-posts-comments` | Discover and select unique posts by keyword, including complete uncapped media, metrics, comments, replies, and explicit limits. | Keyword discovery and multi-post selection. |
 | `get-post-detail` | Reopen exactly one known post from its search context and verify the selected post id. | One known post; it does not search many posts or accept a different post as a fallback. |
+| `get-account-info` | Read identity fields for the currently logged-in account only, including avatar variants, nickname, red id, bio, gender, profile location, and IP location. | Self identity only; does not accept another profile, return notes/stats/comments, or expose cookies or tokens. |
 | `get-account-profile` | Read one logged-in or public Xiaohongshu profile and its recent visible notes. | One profile and recent notes; it does not perform keyword discovery. |
 | `list-note-drafts` | List every browser-local draft for the current Xiaohongshu account across video, image, article, and audio stores, with complete content, tags, uncapped media, kind filtering, newest-first sorting, and explicit draft pagination. | Read-only; does not boot the draft editor or autosave drafts. Media inside each returned draft is never independently capped. |
 | `delete-note-draft` | Permanently delete exactly one draft by `draftId` and optional `kind`, after verifying the record, UI item, delete control, and post-delete absence window. | Browser-local destructive side effect; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Never publishes or edits a note. |
@@ -18,7 +19,7 @@ The real Harness store contains eleven distinct Xiaohongshu workflows, each at v
 | `publish-note` | Validate and immediately publish one new image note from the logged-in creator center. | Public side effect; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Not for draft-only saves, edits, video/long-form content, or comments. |
 | `reply-to-comment` | Reopen an exact post, verify one exact top-level comment or nested reply id, and reply with the supplied text. | Public side effect; `dryRun` defaults to `true`, and `dryRun:false` requires explicit approval plus `--confirm-write`. Not for top-level comments, likes, discovery, or approximate targets. |
 
-Use the existing workflow that matches the capability instead of adding an alias or duplicating an existing workflow under another name. The six read workflows declare `risk: "read"`; the five write workflows declare `risk: "write"`.
+Use the existing workflow that matches the capability instead of adding an alias or duplicating an existing workflow under another name. The seven read workflows declare `risk: "read"`; the five write workflows declare `risk: "write"`.
 
 Each saved version is one executable JavaScript ES module with the `browser-code-tool` shape:
 
@@ -277,6 +278,8 @@ Workflow business failures set `error.details.executorError.code` and a clear `e
 
 `get-account-profile` accepts no `profileUrl` to resolve the logged-in account, or a Xiaohongshu profile URL/profile id to read one account. It returns visible profile fields, complete displayed stats as strings or `null`, recent notes with covers and metrics, and `noteCounts` containing `limit`, `returned`, `displayed`, `total`, and `truncated` where the page exposes counts.
 
+`get-account-info` accepts no parameters and reads only the currently logged-in account. It returns the account id, nickname, red id, small/large avatar URLs, normalized bio plus display placeholder, gender code/label, profile location, IP location, profile URL, and account state. Use `get-account-profile` when recent notes, public stats, or another user's profile are needed.
+
 ### Write Workflows And Explicit Approval
 
 The five `risk: "write"` workflows default to `dryRun: true` inside their parameter contracts. A dry-run validates parameters, opens the real Xiaohongshu surface only as needed, and checks required controls/readiness without deleting, editing, replying, saving, or publishing.
@@ -344,7 +347,7 @@ Never place credentials in workflow source, parameters, metadata, logs, or error
 
 ## Migration And Current Baseline
 
-The Harness store is intentionally kept to these eleven distinct workflows at version 1: the six read workflows `authorize-session`, `check-session`, `search-keyword-posts-comments`, `get-post-detail`, `get-account-profile`, and `list-note-drafts`; and the five write workflows `delete-note-draft`, `edit-note`, `save-note-draft`, `publish-note`, and `reply-to-comment`. Import or publish them with `xhscli save` using one complete ES module per workflow:
+The Harness store is intentionally kept to these twelve distinct workflows at version 1: the seven read workflows `authorize-session`, `check-session`, `search-keyword-posts-comments`, `get-post-detail`, `get-account-info`, `get-account-profile`, and `list-note-drafts`; and the five write workflows `delete-note-draft`, `edit-note`, `save-note-draft`, `publish-note`, and `reply-to-comment`. Import or publish them with `xhscli save` using one complete ES module per workflow:
 
 ```sh
 xhscli save authorize-session \
@@ -381,6 +384,13 @@ xhscli save get-account-profile \
   --risk read \
   --tag xiaohongshu --tag profile --tag account --tag notes \
   --params-schema migrations/get-account-profile.params.schema.json
+
+xhscli save get-account-info \
+  --file /tmp/xhs-get-account-info.mjs \
+  --description "Read identity fields for the currently logged-in Xiaohongshu account only, including account id, nickname, red id, avatar variants, bio, gender, profile location, IP location, and account state without notes, stats, comments, cookies, or access tokens" \
+  --risk read \
+  --tag xiaohongshu --tag account --tag info --tag identity \
+  --params-schema migrations/get-account-info.params.schema.json
 
 xhscli save list-note-drafts \
   --file /tmp/xhs-list-note-drafts.mjs \
@@ -439,4 +449,4 @@ By default, the CLI stores data under `~/.dsh/browser-workflows/sites/xiaohongsh
 npm run check
 ```
 
-The suite uses Node's built-in test runner. It covers store isolation, append-only save, explicit in-place replace, atomic publication, cross-process locking, source syntax checks, manifest and hash integrity, JSON-only envelopes, all stable error categories and exit mappings, credential redaction, bounded executor failures, timeout handling, `--confirm-write` pre-executor gating, and the eleven-workflow real Harness store and schema contracts.
+The suite uses Node's built-in test runner. It covers store isolation, append-only save, explicit in-place replace, atomic publication, cross-process locking, source syntax checks, manifest and hash integrity, JSON-only envelopes, all stable error categories and exit mappings, credential redaction, bounded executor failures, timeout handling, `--confirm-write` pre-executor gating, and the twelve-workflow real Harness store and schema contracts.

@@ -7,6 +7,7 @@ const authorizeSessionSchemaUrl = new URL('../migrations/authorize-session.param
 const checkSessionSchemaUrl = new URL('../migrations/check-session.params.schema.json', import.meta.url)
 const postDetailSchemaUrl = new URL('../migrations/get-post-detail.params.schema.json', import.meta.url)
 const accountProfileSchemaUrl = new URL('../migrations/get-account-profile.params.schema.json', import.meta.url)
+const accountInfoSchemaUrl = new URL('../migrations/get-account-info.params.schema.json', import.meta.url)
 const listDraftSchemaUrl = new URL('../migrations/list-note-drafts.params.schema.json', import.meta.url)
 const deleteDraftSchemaUrl = new URL('../migrations/delete-note-draft.params.schema.json', import.meta.url)
 const saveDraftSchemaUrl = new URL('../migrations/save-note-draft.params.schema.json', import.meta.url)
@@ -21,6 +22,7 @@ const workflowNames = [
   'search-keyword-posts-comments',
   'get-post-detail',
   'get-account-profile',
+  'get-account-info',
   'list-note-drafts',
   'delete-note-draft',
   'edit-note',
@@ -60,6 +62,14 @@ test('authorization workflow schema accepts an empty object only', async () => {
   assert.deepEqual(schema.properties, {})
   assert.equal(schema.additionalProperties, false)
   assert.match(schema.description, /cropped QR-code PNG|Playwright CLI/i)
+})
+
+test('account info workflow schema accepts an empty object only', async () => {
+  const schema = JSON.parse(await readFile(accountInfoSchemaUrl, 'utf8'))
+  assert.equal(schema.type, 'object')
+  assert.deepEqual(schema.properties, {})
+  assert.equal(schema.additionalProperties, false)
+  assert.match(schema.description, /logged-in|identity/i)
 })
 
 test('draft list and delete workflows document complete inventory and exact approval targets', async () => {
@@ -166,7 +176,7 @@ test('write workflows require complete note content or exact reply targets and d
   assert.equal(reply.additionalProperties, false)
 })
 
-test('README and DSH skill document all eleven workflows, write approval, JSON output, and errors', async () => {
+test('README and DSH skill document all twelve workflows, write approval, JSON output, and errors', async () => {
   const readme = await readFile(readmeUrl, 'utf8')
   const skill = await readFile(skillUrl, 'utf8')
 

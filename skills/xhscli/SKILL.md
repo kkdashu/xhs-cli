@@ -7,12 +7,13 @@ description: Use when discovering, inspecting, saving, replacing, versioning, or
 
 Use `xhscli` as the only interface to stored browser workflows. Do not invent workflow paths, edit files under `$DSH_HOME/browser-workflows`, or invoke `browser-code-tool` directly for a saved workflow.
 
-The current Harness store contains eleven distinct Xiaohongshu workflows, each at version 1. Discover the live inventory with `xhscli list` rather than assuming a workflow or version exists:
+The current Harness store contains twelve distinct Xiaohongshu workflows, each at version 1. Discover the live inventory with `xhscli list` rather than assuming a workflow or version exists:
 
 - **`authorize-session`** opens the Xiaohongshu creator login in the persistent Playwright CLI Chrome profile and verifies authorization. When login is required it returns `authorization_required`, `actionRequired: "scan_qr"`, and only the cropped QR element PNG in `qrCode.dataUrl`; it never returns a full-page screenshot or enters credentials. Send only the QR image to the owner, keep the Playwright CLI session open, then rerun `authorize-session` after scanning.
 - **`check-session`** checks readiness, login or verification state, and an optional expected profile id. Expected states such as `login_required`, `verification_required`, and `account_mismatch` are structured success results, not crashes.
 - **`search-keyword-posts-comments`** discovers and selects posts by keyword, returning complete uncapped media, metrics, comments, optional replies, and explicit limits.
 - **`get-post-detail`** reopens exactly one known post from its required `postId` and `searchKeyword`, verifies the selected post id, and returns the same rich post schema as search without substituting another post.
+- **`get-account-info`** reads identity fields for the currently logged-in account only. It accepts no parameters and returns account id, nickname, red id, small/large avatar URLs, normalized bio and display placeholder, gender code/label, profile location, IP location, profile URL, and account state without notes, stats, comments, cookies, or access tokens. Use `get-account-profile` when recent notes, public stats, or another profile are needed.
 - **`get-account-profile`** reads one logged-in or public profile and its recent visible notes, with profile stats, note metadata, and explicit note limits.
 - **`list-note-drafts`** lists every browser-local draft for the current Xiaohongshu account across video, image, article, and audio stores. It supports optional `kind` (`all`, `video`, `image`, `article`, `audio`), `limit.drafts` (default and cap `1000`), and `offset`, returning complete title/content/tags, inventory counts, pagination metadata, and uncapped media for every returned draft.
 - **`delete-note-draft`** permanently deletes one exact browser-local draft by required `draftId` and optional `kind`. `dryRun` defaults to `true` and verifies the record, draft-box item, and delete control without clicking; `dryRun:false` requires explicit approval plus `--confirm-write` and confirms the irreversible Xiaohongshu prompt once. Do not use it for publishing or editing notes, or retry after `DRAFT_DELETE_FAILED` or `DRAFT_DELETE_REAPPEARED` without inspecting open creator tabs first.
@@ -21,7 +22,7 @@ The current Harness store contains eleven distinct Xiaohongshu workflows, each a
 - **`publish-note`** immediately publishes one new image note from the same required note payload. `dryRun` defaults to `true`; `dryRun:false` has a public side effect and requires explicit approval plus `--confirm-write`. Do not use it for draft-only saves, edits, video, long-form content, or comments.
 - **`reply-to-comment`** replies once to one exact top-level comment or nested reply id from `get-post-detail`, using required `postId`, `searchKeyword`, `commentId`, and `replyText`. `dryRun` defaults to `true` and verifies the target without clicking or typing; `dryRun:false` has a public side effect and requires explicit approval plus `--confirm-write`. Do not use it for top-level comments, likes, discovery, or approximate targets.
 
-Choose the existing workflow matching the capability. Do not add aliases or duplicate a saved workflow under another name. The first six workflows declare `risk: "read"`; the last five declare `risk: "write"`.
+Choose the existing workflow matching the capability. Do not add aliases or duplicate a saved workflow under another name. The first seven workflows declare `risk: "read"`; the last five declare `risk: "write"`.
 
 ## Output Contract
 
@@ -90,6 +91,9 @@ xhscli run get-post-detail --version 1 \
 
 xhscli run list-note-drafts --version 1 \
   --params '{"kind":"image","limit":{"drafts":10}}' \
+  --timeout-ms 180000
+
+xhscli run get-account-info --version 1 \
   --timeout-ms 180000
 
 xhscli run delete-note-draft --version 1 \
