@@ -9,6 +9,50 @@ const NOTE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
 const cleanText = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
+const randomInteger = (minimum, maximum) => minimum + Math.floor(Math.random() * (maximum - minimum + 1))
+const humanPause = (minimum = 450, maximum = 900) => sleep(randomInteger(minimum, maximum))
+
+const humanClick = async (page, target) => {
+  await target.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined)
+  await humanPause(300, 650)
+  const box = await target.boundingBox().catch(() => null)
+  if (box) {
+    const x = box.x + box.width * (0.35 + Math.random() * 0.3)
+    const y = box.y + box.height * (0.35 + Math.random() * 0.3)
+    await page.mouse.move(x, y, { steps: randomInteger(6, 10) })
+    await humanPause(120, 260)
+  }
+  await target.click({ delay: randomInteger(70, 140) })
+  await humanPause(550, 950)
+}
+
+const humanWheelPage = async (page) => {
+  const state = await page.evaluate(() => {
+    const candidates = Array.from(document.querySelectorAll('*')).flatMap((element) => {
+      const style = getComputedStyle(element)
+      const rect = element.getBoundingClientRect()
+      const remaining = element.scrollHeight - element.clientHeight - element.scrollTop
+      if (!/auto|scroll/.test(style.overflowY) || rect.width <= 0 || rect.height <= 0 || remaining <= 60) return []
+      return [{ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, remaining }]
+    }).sort((left, right) => right.remaining - left.remaining)
+    if (candidates.length > 0) return candidates[0]
+    return {
+      x: Math.max(1, window.innerWidth / 2),
+      y: Math.max(1, window.innerHeight / 2),
+      remaining: Math.max(0, Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0) - window.innerHeight - window.scrollY),
+    }
+  })
+  let remaining = state.remaining
+  if (remaining <= 40) return
+  await page.mouse.move(state.x, state.y, { steps: randomInteger(5, 9) })
+  await humanPause(140, 280)
+  for (let step = 0; step < 4 && remaining > 20; step += 1) {
+    const distance = Math.min(remaining, randomInteger(320, 560))
+    await page.mouse.wheel(0, distance)
+    remaining -= distance
+    await humanPause(220, 480)
+  }
+}
 
 const codedError = (code, message, details = {}) => {
   const error = new Error(message)
@@ -127,8 +171,11 @@ const waitForNoteManager = async (page) => {
       const text = String(document.body?.innerText || '')
       return document.querySelectorAll('.note-card').length > 0 || /全部\s*0\b/.test(text) || /暂无.*笔记/.test(text)
     })
-    if (ready) return
-    await sleep(500)
+    if (ready) {
+      await humanPause(650, 1100)
+      return
+    }
+    await humanPause(450, 750)
   }
   throw codedError('PAGE_CHANGED', 'The Xiaohongshu creator note manager did not expose the note list; inspect the page and repair get-comment-inbox@1 before retrying.')
 }
@@ -179,15 +226,8 @@ const loadNoteCards = async (page, limit) => {
     if (current.notes.length >= targetCount) break
     if (current.notes.length === previousCount) break
     previousCount = current.notes.length
-    await page.evaluate(() => {
-      const scrolling = Array.from(document.querySelectorAll('*')).filter((el) => {
-        const style = getComputedStyle(el)
-        return el.scrollHeight > el.clientHeight + 100 && /auto|scroll/.test(style.overflowY)
-      })
-      for (const el of scrolling) el.scrollTop = el.scrollHeight
-      window.scrollTo(0, document.body.scrollHeight)
-    })
-    await sleep(800)
+    await humanWheelPage(page)
+    await humanPause(700, 1150)
     current = await readNoteManager(page)
   }
   return current
@@ -211,8 +251,11 @@ const waitForCommentManager = async (page, noteId) => {
     if (state.missingNoteId) {
       throw codedError('PAGE_CHANGED', 'The Xiaohongshu comment manager rejected noteId "' + noteId + '"; repair get-comment-inbox@1 before retrying.')
     }
-    if (state.hasNotePanel && state.hasList && (state.rowCount > 0 || state.hasEmpty)) return state
-    await sleep(500)
+    if (state.hasNotePanel && state.hasList && (state.rowCount > 0 || state.hasEmpty)) {
+      await humanPause(600, 1050)
+      return state
+    }
+    await humanPause(450, 750)
   }
   throw codedError('PAGE_CHANGED', 'The Xiaohongshu comment manager did not load for note "' + noteId + '"; repair get-comment-inbox@1 before retrying.')
 }
@@ -224,16 +267,12 @@ const loadAndExpandComments = async (page) => {
     for (let expansion = 0; expansion < 12; expansion += 1) {
       const button = page.getByRole('button', { name: /展开.*回复/ }).first()
       if (await button.count() === 0) break
-      await button.click()
+      await humanClick(page, button)
       expanded = true
-      await sleep(500)
+      await humanPause(450, 850)
     }
-    await page.evaluate(() => {
-      const list = document.querySelector('.comment-manager__list')
-      if (list) list.scrollTop = list.scrollHeight
-      window.scrollTo(0, document.body.scrollHeight)
-    })
-    await sleep(600)
+    await humanWheelPage(page)
+    await humanPause(550, 950)
     const count = await page.locator('article.comment-row').count()
     if (!expanded && count === previousCount) break
     previousCount = count
@@ -340,6 +379,7 @@ export default async function run({ page, params, log }) {
   } catch (error) {
     throw codedError('UNAVAILABLE', 'Could not load the Xiaohongshu creator note manager: ' + String(error?.message || error).slice(0, 240))
   }
+  await humanPause(850, 1450)
   await waitForNoteManager(page)
   let ownerName = await readCurrentAccountName(page)
   const noteManager = await loadNoteCards(page, normalized.limit.notes)
@@ -395,6 +435,7 @@ export default async function run({ page, params, log }) {
     } catch (error) {
       throw codedError('UNAVAILABLE', 'Could not load comment manager for note "' + card.id + '": ' + String(error?.message || error).slice(0, 240))
     }
+    await humanPause(800, 1400)
     await waitForCommentManager(page, card.id)
     if (!ownerName) ownerName = await readCurrentAccountName(page)
     await loadAndExpandComments(page)

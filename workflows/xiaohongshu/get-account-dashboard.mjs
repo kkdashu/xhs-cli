@@ -22,6 +22,50 @@ const METRIC_KEYS = Object.freeze({
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
 const cleanText = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
+const randomInteger = (minimum, maximum) => minimum + Math.floor(Math.random() * (maximum - minimum + 1))
+const humanPause = (minimum = 450, maximum = 900) => sleep(randomInteger(minimum, maximum))
+
+const humanClick = async (page, target) => {
+  await target.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined)
+  await humanPause(300, 650)
+  const box = await target.boundingBox().catch(() => null)
+  if (box) {
+    const x = box.x + box.width * (0.35 + Math.random() * 0.3)
+    const y = box.y + box.height * (0.35 + Math.random() * 0.3)
+    await page.mouse.move(x, y, { steps: randomInteger(6, 10) })
+    await humanPause(120, 260)
+  }
+  await target.click({ delay: randomInteger(70, 140) })
+  await humanPause(550, 950)
+}
+
+const humanWheelPage = async (page) => {
+  const state = await page.evaluate(() => {
+    const candidates = Array.from(document.querySelectorAll('*')).flatMap((element) => {
+      const style = getComputedStyle(element)
+      const rect = element.getBoundingClientRect()
+      const remaining = element.scrollHeight - element.clientHeight - element.scrollTop
+      if (!/auto|scroll/.test(style.overflowY) || rect.width <= 0 || rect.height <= 0 || remaining <= 60) return []
+      return [{ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, remaining }]
+    }).sort((left, right) => right.remaining - left.remaining)
+    if (candidates.length > 0) return candidates[0]
+    return {
+      x: Math.max(1, window.innerWidth / 2),
+      y: Math.max(1, window.innerHeight / 2),
+      remaining: Math.max(0, Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0) - window.innerHeight - window.scrollY),
+    }
+  })
+  let remaining = state.remaining
+  if (remaining <= 40) return
+  await page.mouse.move(state.x, state.y, { steps: randomInteger(5, 9) })
+  await humanPause(140, 280)
+  for (let step = 0; step < 4 && remaining > 20; step += 1) {
+    const distance = Math.min(remaining, randomInteger(320, 560))
+    await page.mouse.wheel(0, distance)
+    remaining -= distance
+    await humanPause(220, 480)
+  }
+}
 
 const codedError = (code, message, details = {}) => {
   const error = new Error(message)
@@ -83,6 +127,42 @@ export function parseDashboardNumber(value) {
   return Number.isFinite(number) ? number : null
 }
 
+const normalizePeriodDate = (value) => {
+  const raw = cleanText(value)
+  const yearMonthDay = raw.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/)
+  if (yearMonthDay) {
+    return yearMonthDay[1] + '-' + yearMonthDay[2].padStart(2, '0') + '-' + yearMonthDay[3].padStart(2, '0')
+  }
+  const monthDay = raw.match(/^(\d{1,2})[-/.](\d{1,2})$/)
+  if (monthDay) return monthDay[1].padStart(2, '0') + '-' + monthDay[2].padStart(2, '0')
+  const chineseMonthDay = raw.match(/^(\d{1,2})月(\d{1,2})日$/)
+  if (chineseMonthDay) return chineseMonthDay[1].padStart(2, '0') + '-' + chineseMonthDay[2].padStart(2, '0')
+  return null
+}
+
+export function parseDashboardPeriodRange(value) {
+  const text = cleanText(value)
+  if (!text) return null
+  const patterns = [
+    /统计周期(?:时间)?\s*[:：]?\s*((?:\d{4}[-/.])?\d{1,2}[-/.]\d{1,2})\s*(?:至|到|~|～|[—–-])\s*((?:\d{4}[-/.])?\d{1,2}[-/.]\d{1,2})/,
+    /统计周期(?:时间)?\s*[:：]?\s*(\d{1,2}月\d{1,2}日)\s*(?:至|到|~|～|[—–-])\s*(\d{1,2}月\d{1,2}日)/,
+  ]
+  for (const pattern of patterns) {
+    const match = text.match(pattern)
+    if (!match) continue
+    const startDateText = normalizePeriodDate(match[1])
+    const endDateText = normalizePeriodDate(match[2])
+    if (startDateText && endDateText) {
+      return {
+        rangeText: match[0],
+        startDateText,
+        endDateText,
+      }
+    }
+  }
+  return null
+}
+
 const inspectPageAccess = (page) => page.evaluate(() => {
   const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
   const visible = (el) => {
@@ -142,8 +222,11 @@ const waitForHomeReady = async (page) => {
       const tabs = document.querySelectorAll('.d-segment-item')
       return blocks.length >= 10 && tabs.length >= 2
     })
-    if (ready) return
-    await sleep(500)
+    if (ready) {
+      await humanPause(700, 1200)
+      return
+    }
+    await humanPause(450, 750)
   }
   throw codedError('PAGE_CHANGED', 'The Xiaohongshu creator dashboard did not expose the expected metrics; inspect the page and repair get-account-dashboard@1 before retrying.')
 }
@@ -159,7 +242,7 @@ const selectPeriod = async (page, period) => {
   if (await target.count() === 0) {
     throw codedError('PAGE_CHANGED', 'The requested dashboard period "' + targetLabel + '" is not available; repair get-account-dashboard@1 before retrying.')
   }
-  await target.click()
+  await humanClick(page, target)
   try {
     await page.waitForFunction((label) => {
       const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
@@ -168,29 +251,68 @@ const selectPeriod = async (page, period) => {
   } catch {
     throw codedError('PAGE_CHANGED', 'The creator dashboard did not activate "' + targetLabel + '" after selection; repair get-account-dashboard@1 before retrying.')
   }
-  await sleep(800)
+  await humanPause(900, 1500)
 }
 
-const readHomeMetrics = (page) => page.evaluate(() => {
-  const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
-  const text = clean(document.body?.innerText)
-  const periodMatch = text.match(/统计周期\s*([0-9]{2}-[0-9]{2})\s*至\s*([0-9]{2}-[0-9]{2})/)
-  const activeLabel = clean(document.querySelector('.d-segment-item.active')?.innerText)
-  const blocks = Array.from(document.querySelectorAll('.grouped-note-data-group .creator-block')).map((el) => ({
-    title: clean(el.querySelector('.title')?.innerText),
-    number: clean(el.querySelector('.number')?.innerText),
-    unit: clean(el.querySelector('.unit')?.innerText),
-    tendency: clean(el.querySelector('.tendency')?.innerText),
-  })).filter((item) => item.title)
+const readHomeMetrics = async (page) => {
+  const raw = await page.evaluate(() => {
+    const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
+    const visible = (element) => {
+      if (!element) return false
+      const rect = element.getBoundingClientRect()
+      const style = getComputedStyle(element)
+      return rect.width > 0 && rect.height > 0
+        && style.display !== 'none'
+        && style.visibility !== 'hidden'
+        && style.opacity !== '0'
+    }
+    const text = clean(document.body?.innerText)
+    const periodTexts = Array.from(document.querySelectorAll('body *')).flatMap((element) => {
+      const candidate = clean(element.innerText)
+      if (!candidate || candidate.length > 180 || !candidate.includes('统计周期') || !visible(element)) return []
+      return [candidate]
+    })
+    const activeLabel = clean(document.querySelector('.d-segment-item.active')?.innerText)
+    const blocks = Array.from(document.querySelectorAll('.grouped-note-data-group .creator-block')).map((el) => ({
+      title: clean(el.querySelector('.title')?.innerText),
+      number: clean(el.querySelector('.number')?.innerText),
+      unit: clean(el.querySelector('.unit')?.innerText),
+      tendency: clean(el.querySelector('.tendency')?.innerText),
+    })).filter((item) => item.title)
+    return {
+      bodyText: text,
+      periodTexts: Array.from(new Set(periodTexts)).slice(0, 12),
+      activeLabel,
+      blocks,
+      url: location.href,
+      title: clean(document.title) || null,
+    }
+  })
+  const range = [raw.bodyText, ...raw.periodTexts]
+    .map((value) => parseDashboardPeriodRange(value))
+    .find(Boolean) || null
   return {
-    activeLabel,
-    periodStartText: periodMatch ? periodMatch[1] : null,
-    periodEndText: periodMatch ? periodMatch[2] : null,
-    blocks,
-    url: location.href,
-    title: clean(document.title) || null,
+    ...raw,
+    periodStartText: range?.startDateText || null,
+    periodEndText: range?.endDateText || null,
+    periodRangeText: range?.rangeText || null,
   }
-})
+}
+
+const waitForHomeMetrics = async (page, targetLabel) => {
+  let latest = await readHomeMetrics(page)
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const ready = latest.activeLabel === targetLabel
+      && latest.blocks.length >= 10
+      && !!latest.periodStartText
+      && !!latest.periodEndText
+    if (ready) return latest
+    if (attempt === 6) await humanWheelPage(page)
+    await humanPause(450, 800)
+    latest = await readHomeMetrics(page)
+  }
+  return latest
+}
 
 const waitForNoteManager = async (page) => {
   for (let attempt = 0; attempt < 60; attempt += 1) {
@@ -199,8 +321,11 @@ const waitForNoteManager = async (page) => {
       const text = String(document.body?.innerText || '')
       return document.querySelectorAll('.note-card').length > 0 || /全部\s*0\b/.test(text) || /暂无.*笔记/.test(text)
     })
-    if (ready) return
-    await sleep(500)
+    if (ready) {
+      await humanPause(650, 1100)
+      return
+    }
+    await humanPause(450, 750)
   }
   throw codedError('PAGE_CHANGED', 'The Xiaohongshu creator note manager did not expose the note list; inspect the page and repair get-account-dashboard@1 before retrying.')
 }
@@ -244,15 +369,8 @@ const loadNoteCards = async (page, limit) => {
     if (current.notes.length >= targetCount) break
     if (current.notes.length === previousCount) break
     previousCount = current.notes.length
-    await page.evaluate(() => {
-      const scrolling = Array.from(document.querySelectorAll('*')).filter((el) => {
-        const style = getComputedStyle(el)
-        return el.scrollHeight > el.clientHeight + 100 && /auto|scroll/.test(style.overflowY)
-      })
-      for (const el of scrolling) el.scrollTop = el.scrollHeight
-      window.scrollTo(0, document.body.scrollHeight)
-    })
-    await sleep(800)
+    await humanWheelPage(page)
+    await humanPause(700, 1150)
     current = await readNoteManager(page)
   }
   return current
@@ -284,9 +402,14 @@ export default async function run({ page, params, log }) {
   } catch (error) {
     throw codedError('UNAVAILABLE', 'Could not load the Xiaohongshu creator dashboard: ' + String(error?.message || error).slice(0, 240))
   }
+  await humanPause(900, 1550)
   await waitForHomeReady(page)
   await selectPeriod(page, normalized.period)
-  const home = await readHomeMetrics(page)
+  const home = await waitForHomeMetrics(page, PERIOD_LABELS[normalized.period])
+  if (!home.periodRangeText) {
+    const contexts = home.periodTexts.slice(0, 4).join(' | ').slice(0, 720)
+    log('dashboard period range missing; visible contexts=' + (contexts || '[none]'))
+  }
 
   const metricKeys = Object.values(METRIC_KEYS)
   const metrics = Object.fromEntries(metricKeys.map((key) => [key, metricValue(home.blocks, key)]))
@@ -297,6 +420,7 @@ export default async function run({ page, params, log }) {
   } catch (error) {
     throw codedError('UNAVAILABLE', 'Could not load the Xiaohongshu creator note manager: ' + String(error?.message || error).slice(0, 240))
   }
+  await humanPause(850, 1450)
   await waitForNoteManager(page)
   const noteManager = await loadNoteCards(page, normalized.limit.notes)
   const selected = noteManager.notes.slice(0, normalized.limit.notes)
@@ -327,6 +451,7 @@ export default async function run({ page, params, log }) {
       label: home.activeLabel || PERIOD_LABELS[normalized.period],
       startDateText: home.periodStartText,
       endDateText: home.periodEndText,
+      rangeText: home.periodRangeText,
       metrics,
       metricDetails,
     },

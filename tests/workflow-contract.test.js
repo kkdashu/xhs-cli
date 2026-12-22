@@ -455,6 +455,22 @@ test('account dashboard and comment inbox workflows expose bounded creator opera
   )
   assert.equal(dashboardWorkflow.parseDashboardNumber('1.2万'), 12000)
   assert.equal(dashboardWorkflow.parseDashboardNumber('0%'), 0)
+  assert.deepEqual(dashboardWorkflow.parseDashboardPeriodRange('统计周期：12-16 至 12-22'), {
+    rangeText: '统计周期：12-16 至 12-22',
+    startDateText: '12-16',
+    endDateText: '12-22',
+  })
+  assert.deepEqual(dashboardWorkflow.parseDashboardPeriodRange('统计周期时间：2026/1/6 到 2026/1/12'), {
+    rangeText: '统计周期时间：2026/1/6 到 2026/1/12',
+    startDateText: '2026-01-06',
+    endDateText: '2026-01-12',
+  })
+  assert.deepEqual(dashboardWorkflow.parseDashboardPeriodRange('统计周期 12月6日～12月12日'), {
+    rangeText: '统计周期 12月6日～12月12日',
+    startDateText: '12-06',
+    endDateText: '12-12',
+  })
+  assert.equal(dashboardWorkflow.parseDashboardPeriodRange('发布于 12-16 至 12-22'), null)
 
   assert.deepEqual(inboxWorkflow.normalizeCommentInboxParams(undefined), {
     limit: { notes: 10, comments: 1000 },
@@ -475,6 +491,9 @@ test('account dashboard and comment inbox workflows expose bounded creator opera
   assert.match(dashboardSource, /note-card__stat/)
   assert.match(dashboardSource, /netFollowerGain/)
   assert.match(dashboardSource, /coverClickRatePercent/)
+  assert.match(dashboardSource, /humanClick/)
+  assert.match(dashboardSource, /mouse\.wheel/)
+  assert.match(dashboardSource, /waitForHomeMetrics/)
 
   assert.match(inboxSource, /AUTH_REQUIRED/)
   assert.match(inboxSource, /CREATOR_ACCESS_REQUIRED/)
@@ -484,6 +503,8 @@ test('account dashboard and comment inbox workflows expose bounded creator opera
   assert.match(inboxSource, /repliedByOwner/)
   assert.match(inboxSource, /unreplied/)
   assert.match(inboxSource, /展开\.\*回复/)
+  assert.match(inboxSource, /humanClick/)
+  assert.match(inboxSource, /mouse\.wheel/)
 })
 
 test('write workflow modules are standalone, gated, and exact about their effects', async t => {
