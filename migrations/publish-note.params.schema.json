@@ -72,10 +72,17 @@
       "additionalProperties": false,
       "description": "Optional published mini tool to attach in the creator publish page before publication. The workflow verifies AppID, exact name, optional slogan, selected form value, and note-preview card."
     },
+    "verificationQrOut": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^(?:/|[A-Za-z]:[\\\\/])",
+      "description": "Optional absolute output path for the cropped QR PNG when Xiaohongshu requires identity verification. Use a new file path. Existing files and symlinks are preserved. Omit for a private temporary directory."
+    },
     "dryRun": {
       "type": "boolean",
       "default": true,
-      "description": "Defaults to true. Dry-run validates inputs and creator-center readiness without selecting media, entering text, attaching a mini tool, or publishing; dryRun:false immediately publishes one image note, optionally with the verified mini tool attachment, and requires --confirm-write plus explicit owner approval."
+      "description": "Defaults to true. Dry-run validates inputs and creator-center readiness without selecting media, entering text, attaching a mini tool, or publishing; dryRun:false immediately publishes one image note, optionally with the verified mini tool attachment, and requires --confirm-write plus explicit owner approval. If Xiaohongshu shows QR identity verification, the result is status verification_required with only the cropped QR PNG and the page left open; publication is not claimed."
     }
   },
   "additionalProperties": false
