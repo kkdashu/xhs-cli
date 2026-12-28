@@ -37,7 +37,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "check": "node --check bin/xhs.js && node --test",
+    "check": "node --check bin/xhs.js && node scripts/sync-verification-guard.mjs --check && node --test",
+    "sync:verification-guard": "node scripts/sync-verification-guard.mjs",
     "test": "node --test"
   },
   "engines": {

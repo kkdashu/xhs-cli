@@ -82,7 +82,12 @@ test('publish-note schema accepts one exact optional mini-tool attachment', asyn
   assert.equal(miniTool.properties.expectedName.maxLength, 14)
   assert.equal(miniTool.properties.expectedSlogan.maxLength, 14)
   assert.match(miniTool.description, /AppID|name|slogan/i)
+  assert.equal(schema.properties.verificationQrOut.type, 'string')
+  assert.equal(schema.properties.verificationQrOut.maxLength, 4096)
+  assert.equal(schema.properties.verificationQrOut.pattern, '^(?:/|[A-Za-z]:[\\\\/])')
+  assert.match(schema.properties.verificationQrOut.description, /cropped QR PNG|full-page screenshot/i)
   assert.match(schema.properties.dryRun.description, /mini tool/i)
+  assert.match(schema.properties.dryRun.description, /verification_required/)
 })
 
 test('account info workflow schema accepts an empty object only', async () => {

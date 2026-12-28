@@ -585,11 +585,27 @@ test('write workflow modules are standalone, gated, and exact about their effect
       expectedName: ' 转转护盾 ',
       expectedSlogan: ' 转手机，守住中心 ',
     },
+    verificationQrOut: '/tmp/publish-note-verification.png',
   }).miniTool, {
     appId: '6b2a1a2cbdb45500156010e0',
     expectedName: '转转护盾',
     expectedSlogan: '转手机，守住中心',
   })
+  assert.equal(publishWorkflow.normalizeNoteWriteParams({
+    title: 't',
+    content: 'c',
+    media: ['/tmp/a.png'],
+    verificationQrOut: '/tmp/publish-note-verification.png',
+  }).verificationQrOut, '/tmp/publish-note-verification.png')
+  assert.throws(
+    () => publishWorkflow.normalizeNoteWriteParams({
+      title: 't',
+      content: 'c',
+      media: ['/tmp/a.png'],
+      verificationQrOut: 'relative-qr.png',
+    }),
+    error => error?.code === 'INVALID_PARAMS' && error?.details?.field === 'verificationQrOut',
+  )
   assert.equal(publishWorkflow.normalizeNoteWriteParams({
     title: 't',
     content: 'c',
